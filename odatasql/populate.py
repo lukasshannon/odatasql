@@ -14,7 +14,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -54,6 +54,14 @@ from odatasql.sqlite.population_constraints import (
     sqlite_issue,
 )
 from odatasql.sqlite.population_output import publish_population, repair_references
+from odatasql.sqlite.population_resume import (
+    PopulationCheckpoint,
+    fingerprint,
+    lease_path,
+    merge_checkpoint_metrics,
+    population_lease,
+    resume_path,
+)
 from odatasql.sqlite.recipe import compile_recipe
 from odatasql.sqlite.storage.columns import CANONICAL_KEY_TYPES, q
 
@@ -858,7 +866,7 @@ def load_set(
             raise ValueError("Expanded and unexpanded queries disagree on root records.")
         if references.keys() - seen:
             raise ValueError("Expanded navigations reference missing dependent records.")
-    except Exception:
+    except BaseException:
         db.execute("ROLLBACK TO population_set")
         raise
     finally:
@@ -1105,6 +1113,7 @@ def populate(
     exclude: Sequence[str] = (),
     repair_missing_references: bool = False,
     replace: bool = False,
+    resume: bool = False,
     session: requests.Session | None = None,
     session_factory: Callable[[], requests.Session] | None = None,
     service_url: str | None = None,
@@ -1134,6 +1143,8 @@ def populate(
             for suffix in (".previous", ".report.json", ".failed.report.json", ".lock")
         ),
     ]
+    if resume:
+        destinations.extend((resume_path(out), lease_path(out)))
     if {file.resolve() for file in destinations} & {file.resolve() for file in inputs}:
         raise ValueError("The database path would replace a population input.")
     if page_limit < 1:
@@ -1168,7 +1179,7 @@ def populate(
         "row_errors": row_errors,
         "skipped_rows_by_constraint": skipped_rows,
     }
-    with tempfile.TemporaryDirectory(dir=out.parent) as work:
+    with tempfile.TemporaryDirectory(dir=out.parent) as work, ExitStack() as resume_scope:
         staging = Path(work)
         recipe = compile_recipe(capture, staging / "recipe", metadata_uri=uri)
         sets = flat_records(recipe, selected)
@@ -1181,17 +1192,47 @@ def populate(
             ):
                 excluded_routes.setdefault(entity["table"], []).append(entry["name"])
         plans = inferred_keys(recipe, sets, unresolved=fallback, excluded_routes=excluded_routes)
-        tracker.plan(
-            tuple(name for name, _ in sets),
-            tuple(f"{plan.source_route}.{plan.navigation}" for plan in plans),
-            delay,
-        )
         generated: dict[str, set[str]] = {}
         for plan in plans:
             generated.setdefault(plan.dependent["table"], set()).update(
                 child for child, _ in plan.columns
             )
         database = staging / "data.sqlite"
+        stage_database = database
+        signature = None
+        if resume:
+            resume_scope.enter_context(population_lease(out))
+            stage_database = resume_path(out)
+            if (
+                stage_database.is_symlink()
+                or stage_database.exists()
+                and not stage_database.is_file()
+            ):
+                raise ValueError("The resume checkpoint must be a regular file.")
+            signature = fingerprint(
+                {
+                    "format": 1,
+                    "uri": uri,
+                    "inputs": recipe["input_sha256"],
+                    "sql": recipe["schema_sql_sha256"],
+                    "sets": [name for name, _ in sets],
+                    "include": list(include),
+                    "exclude": list(exclude),
+                    "queries": queries,
+                    "page_size": page_size,
+                    "page_size_for": list(page_size_for),
+                    "on_server_error": on_server_error,
+                    "on_error": on_error,
+                    "on_row_error": on_row_error,
+                    "repair_references": repair_missing_references,
+                    "report_service_errors": report_service_errors,
+                    "headers": {
+                        name.lower(): value
+                        for name, value in options.values().items()
+                        if name.lower() not in ("authorization", "proxy-authorization", "cookie")
+                    },
+                }
+            )
         transport = open_transport(
             options,
             delay,
@@ -1202,11 +1243,60 @@ def populate(
             session_factory=session_factory,
             configure=request_options is not None,
         )
-        with transport as http, closing(sqlite3.connect(database)) as db:
-            db.executescript((staging / "recipe/schema.sql").read_text(encoding="utf8"))
+        with transport as http, closing(sqlite3.connect(stage_database)) as db:
+            sql = (staging / "recipe/schema.sql").read_text(encoding="utf8")
+            checkpoint = PopulationCheckpoint(db, signature, sql) if signature is not None else None
+            if checkpoint is None:
+                db.executescript(sql)
             for setting, value in recipe["required_pragmas"].items():
-                db.execute(f"PRAGMA {setting} = {value}")
-            positions = ForeignKeyPositions(db, sets)
+                db.execute(
+                    f"PRAGMA {setting} = {0 if checkpoint and setting == 'foreign_keys' else value}"
+                )
+            positions = ForeignKeyPositions(db, sets, durable=resume)
+            prior = (checkpoint.read("load") or {}) if checkpoint else {}
+            prior_requests = prior.get("request_count", 0)
+            prior_metrics = prior.get("metrics", {})
+            completed = set(prior.get("completed", ()))
+            if prior:
+                report["started_at"] = prior["started_at"]
+                loaded.extend(prior["loaded"])
+                skipped[:] = prior["skipped"]
+                row_errors.extend(prior["row_errors"])
+                skipped_rows.update(prior["skipped_rows"])
+                paging.fallback_sets.update(prior["paging_fallback_sets"])
+            if checkpoint:
+                report["resumed_sets"] = sorted(completed)
+            saved_relationships = checkpoint.read_relationships() if checkpoint else None
+            tracker.plan(
+                tuple(name for name, _ in sets if name not in completed),
+                (
+                    tuple(f"{plan.source_route}.{plan.navigation}" for plan in plans)
+                    if saved_relationships is None
+                    else ()
+                ),
+                delay,
+            )
+
+            def measurements() -> dict:
+                return merge_checkpoint_metrics(prior_metrics, metrics.report(clock_start))
+
+            def commit_checkpoint() -> None:
+                if checkpoint is not None:
+                    checkpoint.write(
+                        "load",
+                        {
+                            "started_at": report["started_at"],
+                            "completed": sorted(completed),
+                            "loaded": loaded,
+                            "skipped": skipped,
+                            "row_errors": row_errors,
+                            "skipped_rows": skipped_rows,
+                            "paging_fallback_sets": sorted(paging.fallback_sets),
+                            "request_count": prior_requests + http.requests,
+                            "metrics": measurements(),
+                        },
+                    )
+                    db.commit()
 
             def failed_report() -> None:
                 link_failed_relationships(plans, sets, skipped, unresolved)
@@ -1216,11 +1306,11 @@ def populate(
                     {
                         **report,
                         "status": "failed",
-                        "request_count": http.requests,
+                        "request_count": prior_requests + http.requests,
                         "skipped_sets": skipped,
                         "skipped_set_summary": skipped_set_summary(skipped),
                         "unresolved_relationships": unresolved,
-                        **metrics.report(clock_start),
+                        **measurements(),
                     },
                 )
 
@@ -1228,19 +1318,27 @@ def populate(
                 db.execute("BEGIN")
                 db.execute("PRAGMA defer_foreign_keys = ON")
                 base = uri.removesuffix("$metadata")
-                if plans:
+                if plans and saved_relationships is None:
                     tracker.begin_phase("relationships")
                 try:
-                    inferred, observed = resolve_keys(
-                        http,
-                        base,
-                        plans,
-                        page_limit,
-                        legacy=legacy,
-                        unresolved=unresolved,
-                        paging=paging,
-                        abort_on_error=fallback is None,
-                    )
+                    if saved_relationships is None:
+                        inferred, observed = resolve_keys(
+                            http,
+                            base,
+                            plans,
+                            page_limit,
+                            legacy=legacy,
+                            unresolved=unresolved,
+                            paging=paging,
+                            abort_on_error=fallback is None,
+                        )
+                        if checkpoint:
+                            checkpoint.write_relationships(inferred, observed, unresolved)
+                            commit_checkpoint()
+                    else:
+                        inferred, observed, previous_unresolved = saved_relationships
+                        unresolved[:] = previous_unresolved
+                        db.commit()
                 except RequestFailure:
                     if report_service_errors:
                         failed_report()
@@ -1249,8 +1347,13 @@ def populate(
                     generated.setdefault(item["table"], set()).update(item["columns"])
                 tracker.begin_phase("load")
                 for item in skipped:
-                    tracker.emit("set_skipped", set_name=item["name"], reason=item["reason"])
+                    if item["reason"] == "excluded":
+                        tracker.emit("set_skipped", set_name=item["name"], reason=item["reason"])
                 for name, entity in sets:
+                    if name in completed:
+                        continue
+                    if checkpoint:
+                        db.execute("BEGIN")
                     table = entity["table"]
                     try:
                         with tracker.for_set(name), metrics.measure_set(name, "load"):
@@ -1293,6 +1396,9 @@ def populate(
                                 failed_report()
                             raise
                         skipped.append({"name": name, **failure})
+                        if checkpoint:
+                            completed.add(name)
+                            commit_checkpoint()
                         tracker.emit(
                             "set_skipped",
                             set_name=name,
@@ -1301,32 +1407,51 @@ def populate(
                         )
                         continue
                     loaded.append({"name": name, "table": table, "rows": count})
+                    if checkpoint:
+                        completed.add(name)
+                        commit_checkpoint()
                     tracker.emit("set_loaded", set_name=name, row_count=count)
                 tracker.begin_phase("checks")
-                try:
-                    repairs = finish_foreign_keys(
-                        db,
-                        positions,
-                        loaded,
-                        skipped,
-                        row_errors,
-                        skipped_rows,
-                        on_row_error=on_row_error,
-                        on_error=on_error,
-                        repair=repair_missing_references,
-                        progress=tracker,
-                    )
-                except PopulationRowError:
-                    failed_report()
-                    raise
-                if db.execute("PRAGMA foreign_key_check").fetchone():
-                    raise ValueError("The service rows violate the generated foreign keys.")
-                if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                    raise ValueError("The generated database failed its integrity check.")
-                for item in loaded:
-                    item["rows"] = db.execute(
-                        f"SELECT count(*) FROM {q(item['table'])}"
-                    ).fetchone()[0]
+                result_scope = closing(sqlite3.connect(database)) if checkpoint else nullcontext(db)
+                with result_scope as result_db, result_db:
+                    if checkpoint:
+                        db.backup(result_db)
+                        for setting, value in recipe["required_pragmas"].items():
+                            result_db.execute(f"PRAGMA {setting} = {value}")
+                        positions = ForeignKeyPositions(result_db, sets, durable=True)
+                        result_db.execute("BEGIN")
+                        result_db.execute("PRAGMA defer_foreign_keys = ON")
+                    try:
+                        repairs = finish_foreign_keys(
+                            result_db,
+                            positions,
+                            loaded,
+                            skipped,
+                            row_errors,
+                            skipped_rows,
+                            on_row_error=on_row_error,
+                            on_error=on_error,
+                            repair=repair_missing_references,
+                            progress=tracker,
+                        )
+                    except PopulationRowError:
+                        failed_report()
+                        raise
+                    if checkpoint:
+                        positions.remove_positions()
+                        checkpoint.remove_state(result_db)
+                    if result_db.execute("PRAGMA foreign_key_check").fetchone():
+                        raise ValueError("The service rows violate the generated foreign keys.")
+                    if result_db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                        raise ValueError("The generated database failed its integrity check.")
+                    for item in loaded:
+                        item["rows"] = result_db.execute(
+                            f"SELECT count(*) FROM {q(item['table'])}"
+                        ).fetchone()[0]
+                    if checkpoint:
+                        result_db.commit()
+                        # Rebuild the file so dropped checkpoint contents cannot survive in free pages.
+                        result_db.execute("VACUUM")
             link_failed_relationships(plans, sets, skipped, unresolved)
             report.update(
                 loaded_sets=loaded,
@@ -1334,12 +1459,14 @@ def populate(
                 skipped_set_summary=skipped_set_summary(skipped),
                 repairs=repairs,
                 unresolved_relationships=unresolved,
-                request_count=http.requests,
+                request_count=prior_requests + http.requests,
                 paging_fallback_sets=sorted(paging.fallback_sets),
-                **metrics.report(clock_start),
+                **measurements(),
             )
         tracker.begin_phase("publish")
         publish_population(database, out, report, replace=replace)
+        if resume:
+            stage_database.unlink()
     return sum(item["rows"] for item in loaded)
 
 
@@ -1400,6 +1527,11 @@ def add_population_arguments(parser: argparse.ArgumentParser, *, allow_probe: bo
     parser.add_argument("--exclude", action="append", default=[], metavar="REGEX")
     parser.add_argument("--repair-references", action="store_true")
     parser.add_argument("--replace", action="store_true")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="checkpoint completed sets and continue a matching interrupted load",
+    )
 
 
 def run_population(
@@ -1412,6 +1544,7 @@ def run_population(
 ) -> None:
     """Run the shared population CLI and summarize the report."""
     renderer = ConsoleProgress(sys.stderr)
+    recovery = ""
     try:
         rows = populate(
             source,
@@ -1432,14 +1565,22 @@ def run_population(
             exclude=args.exclude,
             repair_missing_references=args.repair_references,
             replace=args.replace,
+            resume=args.resume,
             service_url=service_url,
         )
+    except KeyboardInterrupt:
+        renderer.finish()
+        if args.resume and resume_path(args.out).is_file():
+            recovery = " Rerun with --resume to continue."
+        parser.exit(130, f"Population interrupted.{recovery}\n")
     except requests.RequestException as exc:
         renderer.finish()
         parser.exit(1, f"Population failed during an HTTP request ({type(exc).__name__}).\n")
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, ProgressCallbackError) as exc:
         renderer.finish()
-        parser.exit(1, f"Population failed: {options.redact(str(exc))}\n")
+        if args.resume and isinstance(exc, RequestFailure) and resume_path(args.out).is_file():
+            recovery = " Rerun with --resume to continue."
+        parser.exit(1, f"Population failed: {options.redact(str(exc))}{recovery}\n")
     finally:
         renderer.finish()
     report_path = args.out.with_name(args.out.name + ".report.json")
@@ -1507,6 +1648,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error("Supply a capture directory or --metadata FILE --service-url URL.")
     if not args.probe and args.out is None:
         parser.error("--out is required when populating a database.")
+    if args.probe and args.resume:
+        parser.error("--resume requires a database load.")
     try:
         options = read_request_options(args)
     except ValueError as exc:

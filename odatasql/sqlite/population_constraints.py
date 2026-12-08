@@ -91,10 +91,13 @@ class ForeignKeyViolation:
 
 
 class ForeignKeyPositions:
-    """Keep encoded lookup keys in the staging connection's temporary schema only."""
+    """Keep encoded lookup keys private to staging and preserve them for resumable loads."""
 
-    def __init__(self, db: sqlite3.Connection, sets: list[tuple[str, dict]]) -> None:
+    def __init__(
+        self, db: sqlite3.Connection, sets: list[tuple[str, dict]], *, durable: bool = False
+    ) -> None:
         self.db = db
+        self.schema = "main" if durable else "temp"
         self.tables: dict[str, tuple[str, list[str]]] = {}
         for index, (_, entity) in enumerate(sets):
             table = entity["table"]
@@ -104,12 +107,13 @@ class ForeignKeyPositions:
             keys = [q(entity["properties"][key]["column"]) for key in entity["key"]]
             projection = ", ".join(f"{key} AS k{i}" for i, key in enumerate(keys))
             db.execute(
-                f"CREATE TEMP TABLE {name} AS SELECT {projection}, 0 AS page, 0 AS row_index "
+                f"CREATE TABLE IF NOT EXISTS {self.schema}.{name} "
+                f"AS SELECT {projection}, 0 AS page, 0 AS row_index "
                 f"FROM main.{q(table)} WHERE 0"
             )
             indexed = ", ".join(f"k{i}" for i in range(len(keys)))
             db.execute(
-                f"CREATE UNIQUE INDEX temp.{q(f'@population/position-index/{index}')} "
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {self.schema}.{q(f'@population/position-index/{index}')} "
                 f"ON {name} ({indexed})"
             )
             self.tables[table] = (name, keys)
@@ -120,7 +124,8 @@ class ForeignKeyPositions:
             name, _ = self.tables[table]
             params = (*key, page, row)
             self.db.execute(
-                f"INSERT INTO temp.{name} VALUES ({', '.join('?' for _ in params)})", params
+                f"INSERT INTO {self.schema}.{name} VALUES ({', '.join('?' for _ in params)})",
+                params,
             )
 
     def violations(self) -> list[ForeignKeyViolation]:
@@ -154,7 +159,7 @@ class ForeignKeyPositions:
                 join = " AND ".join(f"child.{key} = location.k{i}" for i, key in enumerate(keys))
                 positions = self.db.execute(
                     f"SELECT location.page, location.row_index FROM main.{q(table)} AS child "
-                    f"LEFT JOIN temp.{temp} AS location ON {join} WHERE {where} "
+                    f"LEFT JOIN {self.schema}.{temp} AS location ON {join} WHERE {where} "
                     "ORDER BY location.page, location.row_index"
                 )
             else:
@@ -166,3 +171,8 @@ class ForeignKeyPositions:
                 issues = [row_issue(table, None, None, "foreign_key", columns)]
             result.append(ForeignKeyViolation(table, where, issues))
         return result
+
+    def remove_positions(self) -> None:
+        """Remove staging-only lookup tables from a copy prepared for publication."""
+        for table, _ in self.tables.values():
+            self.db.execute(f"DROP TABLE {self.schema}.{table}")

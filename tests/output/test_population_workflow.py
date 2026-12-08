@@ -18,6 +18,7 @@ from odatasql.http import RequestBudgetExceeded, RequestFailure, RequestOptions
 from odatasql.populate import ProgressEvent, populate, probe_sets
 from odatasql.population_progress import ProgressCallbackError
 from odatasql.sqlite.population_output import repair_references
+from odatasql.sqlite.population_resume import population_lease, resume_path
 from odatasql.sqlite.recipe import compile_recipe
 
 ROOT = "https://catalog.example//odata"
@@ -1108,6 +1109,243 @@ def test_population_cli_progress_for_terminal_and_redirected_file(
         assert output.rsplit("\r", 1)[-1] == ""
     else:
         assert all("\r" not in line for line in output.replace("\r\n", "\n").split("\n"))
+
+
+@pytest.mark.parametrize("interruption", ["between_sets", "mid_set", "unauthorized", "budget"])
+def test_resume_restarts_only_unfinished_sets_and_matches_a_full_run(
+    wire: Callable, tmp_path: Path, interruption: str
+) -> None:
+    parents = ok({"Id": 12})
+    children = ok({"Id": 21, "ParentId": 12}, link="?page=2")
+    final_page = ok({"Id": 22, "ParentId": 12})
+    wire(
+        METADATA,
+        {
+            "/Parents": [parents],
+            "/Children": [children],
+            "/Children?page=2": (
+                [(401, {"error": {"message": TOKEN}}, {})]
+                if interruption == "unauthorized"
+                else [final_page]
+            ),
+        },
+    )
+    capture = snapshot(tmp_path)
+    out = tmp_path / "resumed.db"
+
+    def interrupt(event: ProgressEvent) -> None:
+        if interruption == "between_sets" and event.kind == "set_loaded":
+            raise KeyboardInterrupt
+        if (
+            interruption == "mid_set"
+            and event.kind == "page_read"
+            and event.set_name == "Children"
+            and event.page == 2
+        ):
+            raise KeyboardInterrupt
+
+    expected_error = {
+        "between_sets": KeyboardInterrupt,
+        "mid_set": KeyboardInterrupt,
+        "unauthorized": RequestFailure,
+        "budget": RequestBudgetExceeded,
+    }
+    with pytest.raises(expected_error[interruption]):
+        populate(
+            capture,
+            out,
+            request_options=options(),
+            resume=True,
+            progress=interrupt,
+            max_requests=2 if interruption == "budget" else None,
+        )
+    assert not out.exists()
+    stage = resume_path(out)
+    assert stage.is_file()
+    with closing(sqlite3.connect(stage)) as db:
+        assert db.execute("SELECT Id FROM Parent").fetchall() == [(12,)]
+        assert db.execute("SELECT Id FROM Child").fetchall() == []
+    partial = stage.read_bytes()
+    assert TOKEN.encode() not in partial and TENANT.encode() not in partial
+
+    resume_calls, _ = wire(METADATA, {"/Children": [children], "/Children?page=2": [final_page]})
+    events: list[ProgressEvent] = []
+    assert (
+        populate(capture, out, request_options=options(), resume=True, progress=events.append) == 3
+    )
+    assert resume_calls == ["/Children", "/Children?page=2"]
+    assert next(event for event in events if event.kind == "plan").set_order == ("Children",)
+    assert not stage.exists()
+    assert b"@population" not in out.read_bytes()
+    report = json.loads(out.with_suffix(".db.report.json").read_bytes())
+    assert report["request_count"] == 3
+    assert report["resumed_sets"] == ["Parents"]
+    assert set(report["timing"]["sets"]) == {"Parents", "Children"}
+
+    wire(
+        METADATA, {"/Parents": [parents], "/Children": [children], "/Children?page=2": [final_page]}
+    )
+    full = tmp_path / "full.db"
+    assert populate(capture, full, request_options=options()) == 3
+    with closing(sqlite3.connect(out)) as resumed, closing(sqlite3.connect(full)) as clean:
+        assert list(resumed.iterdump()) == list(clean.iterdump())
+        assert resumed.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert resumed.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+@pytest.mark.parametrize("change", ["metadata", "selection", "query"])
+def test_resume_refuses_a_changed_model_or_selection_before_reading_entities(
+    wire: Callable,
+    tmp_path: Path,
+    change: str,
+) -> None:
+    wire(METADATA, {"/Parents": [ok({"Id": 1})]})
+    metadata = tmp_path / "meta.edmx"
+    metadata.write_text(METADATA, encoding="utf-8")
+    out = tmp_path / "rows.db"
+    with pytest.raises(RequestBudgetExceeded):
+        populate(
+            metadata, out, service_url=ROOT, request_options=options(), resume=True, max_requests=1
+        )
+    old = resume_path(out).read_bytes()
+    calls, _ = wire(METADATA, {})
+    if change == "metadata":
+        metadata.write_text(METADATA + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match"):
+        populate(
+            metadata,
+            out,
+            service_url=ROOT,
+            request_options=options(),
+            resume=True,
+            exclude=("Children",) if change == "selection" else (),
+            query_options={"Parents": {"$filter": "Id eq 1"}} if change == "query" else None,
+        )
+    assert calls == [] and resume_path(out).read_bytes() == old
+
+
+@pytest.mark.parametrize("text_key", [False, True])
+def test_resume_retains_relationship_reads_and_deferred_row_positions(
+    wire: Callable,
+    tmp_path: Path,
+    text_key: bool,
+) -> None:
+    metadata = (
+        METADATA.replace('<Property Name="ParentId" Type="Edm.Int32"/>', "")
+        .replace(
+            '<ReferentialConstraint Property="ParentId" ReferencedProperty="Id"/>',
+            "",
+        )
+        .replace(
+            '<EntitySet Name="Parents" EntityType="Demo.Parent"/>\n'
+            '<EntitySet Name="Children" EntityType="Demo.Child"/>',
+            '<EntitySet Name="Children" EntityType="Demo.Child"/>'
+            '<EntitySet Name="Parents" EntityType="Demo.Parent"/>',
+        )
+    )
+    if text_key:
+        metadata = metadata.replace(
+            '<Property Name="Id" Type="Edm.Int32" Nullable="false"/>',
+            '<Property Name="Id" Type="Edm.String" Nullable="false"/>',
+            1,
+        )
+    valid_key, missing_key = ("known", "missing") if text_key else (18, 99)
+    expanded = ok({"Id": 3, "Parent": {"Id": valid_key}}, {"Id": 4, "Parent": {"Id": missing_key}})
+    children = ok({"Id": 3}, {"Id": 4})
+    parents = ok({"Id": valid_key})
+    wire(metadata, {"/Children?%24expand=Parent": [expanded], "/Children": [children]})
+    capture = snapshot(tmp_path)
+    resumed = tmp_path / "resumed.db"
+    with pytest.raises(RequestBudgetExceeded):
+        populate(
+            capture,
+            resumed,
+            request_options=options(),
+            on_row_error="skip-row",
+            resume=True,
+            max_requests=2,
+        )
+    calls, _ = wire(metadata, {"/Parents": [parents]})
+    assert (
+        populate(capture, resumed, request_options=options(), on_row_error="skip-row", resume=True)
+        == 2
+    )
+    assert calls == ["/Parents"]
+    report = json.loads(resumed.with_suffix(".db.report.json").read_bytes())
+    (issue,) = report["row_errors"]
+    assert (issue["constraint"], issue["page"], issue["row"]) == ("foreign_key", 1, 2)
+    wire(
+        metadata,
+        {"/Children?%24expand=Parent": [expanded], "/Children": [children], "/Parents": [parents]},
+    )
+    full = tmp_path / "full.db"
+    populate(capture, full, request_options=options(), on_row_error="skip-row")
+    with closing(sqlite3.connect(resumed)) as resumed_db, closing(sqlite3.connect(full)) as full_db:
+        assert list(resumed_db.iterdump()) == list(full_db.iterdump())
+
+
+def test_resume_lock_and_cli_recovery(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls, _ = wire(METADATA, {"/Parents": [ok({"Id": 1})]})
+    capture = snapshot(tmp_path)
+    out = tmp_path / "rows.db"
+    with population_lease(out), pytest.raises(ValueError, match="Another population"):
+        populate(capture, out, request_options=options(), resume=True)
+    assert calls == ["/$metadata", "/"]
+    args = [
+        "populate",
+        str(capture),
+        "--out",
+        str(out),
+        "--token-stdin",
+        "--header",
+        f"X-Tenant:{TENANT}",
+        "--resume",
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    with pytest.raises(SystemExit) as stopped:
+        main([*args, "--max-requests", "1"])
+    assert stopped.value.code == 1
+    assert "Rerun with --resume" in capsys.readouterr().err
+    calls, _ = wire(METADATA, {"/Children": [ok({"Id": 2, "ParentId": 1})]})
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(args)
+    assert calls == ["/Children"] and out.is_file()
+
+
+def test_fetch_resumes_population_from_a_fresh_matching_capture(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wire(METADATA, {"/Parents": [ok({"Id": 1})]})
+    out = tmp_path / "rows.db"
+    args = [
+        "fetch",
+        "--service-url",
+        ROOT,
+        "--out",
+        str(out),
+        "--token-stdin",
+        "--header",
+        f"X-Tenant:{TENANT}",
+        "--resume",
+        "--max-requests",
+        "3",
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    with pytest.raises(SystemExit) as stopped:
+        main(args)
+    assert stopped.value.code == 1 and resume_path(out).is_file()
+    calls, _ = wire(METADATA, {"/Children": [ok({"Id": 2, "ParentId": 1})]})
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(args)
+    assert calls == ["/$metadata", "/", "/Children"]
+    assert out.is_file() and not resume_path(out).exists()
 
 
 def test_fetch_with_one_prompt_and_report(

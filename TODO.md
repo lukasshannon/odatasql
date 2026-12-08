@@ -21,13 +21,13 @@
 
 - [x] **Python progress callback.** `populate(progress=callable)` emits phase and set starts, pages read with row counts, set outcomes, retry waits, and the start of integrity checks.
 - [x] **CLI progress.** The CLI shows the work order and an estimate before reading. It updates a status line on terminals and emits periodic lines when redirected. Failures and retries get separate lines.
-- [ ] **Resume.** Add `--resume` to retain the staging database and completed-set checkpoint after interruption, HTTP 401, or budget exhaustion. Read only unfinished sets when the metadata hash and set-selection options match. Reject a mismatched checkpoint.
+- [x] **Resume.** Use `--resume` to commit completed sets to a staging database and continue after interruption, HTTP 401, or budget exhaustion. The loader rejects mismatched metadata or population options and restarts an interrupted set from its first page.
 
 ### Tests
 
-- [ ] **Simulated service.** Cover a set that works only with paging, a service that ignores `$skip`, a required `$filter`, mixed HTTP 403, 404, and 500 failures, and one row violating each constraint kind.
-- [ ] **Report contents.** Verify constraint and service-error reports omit row values, tokens, and header values.
-- [ ] **Resume.** Interrupt at a set boundary and mid-set, then verify the resumed database matches a full run.
+- [x] **Simulated service.** Offline fixtures cover paging fallback, ignored `$skip`, a required `$filter`, mixed HTTP failures, and row constraints.
+- [x] **Report contents.** Offline fixtures check that constraint and service-error reports omit the supplied row values, tokens, and header values.
+- [x] **Resume.** Offline tests compare an uninterrupted run with resumed databases after interruption between sets and mid-set, HTTP 401, and request budget exhaustion.
 - [x] **Progress events.** Offline tests verify event order, terminal updates, and redirected file output.
 
 ## Public service compatibility

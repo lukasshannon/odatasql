@@ -75,6 +75,21 @@ The `timing` section measures elapsed seconds and breaks out configured pacing, 
 
 Use `--replace` to publish a completed snapshot over an existing database while keeping the prior database at `DATABASE.previous`. Close the database first. A failed load leaves the existing database in place.
 
+### Resume an interrupted load
+
+Start the load with `--resume`, then rerun it with the same output path and options after an interruption, an expired token, or an exhausted request budget.
+
+```sh
+odatasql populate build/capture --out build/catalog.db \
+  --resume --prompt-token --max-requests 1000
+```
+
+The loader keeps `DATABASE.resume.sqlite3` beside the output and commits each completed set and its checkpoint in the same SQLite transaction. Completed relationship reads and sets skipped by policy are also checkpointed. A resumed load reads only unfinished sets. A partially loaded set starts again at page one. The report lists prior completed sets under `resumed_sets`. Request totals and timings include prior committed work and the current invocation.
+
+Resume checks the metadata and compiled schema hashes, service URL, set selection, query options, and load policies. It permits a fresh bearer token and a different request budget or pacing delay. Keep the same service account and data visibility throughout a resumed load. `fetch --resume` obtains a fresh capture first and checks it against the checkpoint.
+
+The checkpoint contains staged service data. Keep it private. Publication runs the normal SQLite integrity and foreign-key checks on a copy and removes the staging database after success. A small reusable `DATABASE.resume.lock` file controls concurrent loads through a SQLite lock that releases when the process ends.
+
 ## Legacy JSON and schema changes
 
 The loader reads paginated v3 JSON Light in full, minimal and no-metadata forms as well as verbose JSON. Use a custom `Accept` header if your service requires explicit negotiation.
