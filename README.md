@@ -8,7 +8,7 @@ ODataSQL compiles OData XML metadata into an offline SQLite recipe on Python 3.1
 
 The optional crawler captures a service definition for offline use. Selecting the Dataverse adapter adds Choice values and localized labels to the SQLite recipe and HTML report. Release tests cover the adapter with simulated Dataverse responses. [Capture guide](docs/capture.md#dataverse-choices)
 
-Review `mapping.json` for inferred relationships and rules the loader must enforce. Known limits include alternate keys across navigations, path-specific bindings, subtype-specific containment, some recursive complex types, service-defined collations, dynamic allowed values, and geographic operations. Comprehensive per-feature coverage and a strict enforcement mode are planned for a later release. [Known limitations](TODO.md)
+With an install from the current source tree, review `coverage` in `mapping.json` or **Per-feature coverage** in `schema.html` for the rules enforced by SQLite, checked by codecs, or left to callers. The report marks features whose enforcement has yet to be classified. Known limits include alternate keys across navigations, path-specific bindings, subtype-specific containment, some recursive complex types, service-defined collations, dynamic allowed values, and geographic operations. [Known limitations](TODO.md)
 
 ## Install
 

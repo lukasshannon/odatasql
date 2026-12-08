@@ -1,5 +1,11 @@
 # SQLite storage and relationships
 
+## Per-feature coverage
+
+The compiler writes a `coverage` section in `mapping.json` and shows the same entries under **Per-feature coverage** in `schema.html`. Each entry names the CSDL target and feature, gives a status and reason, and links to physical tables or columns when available. The report distinguishes mapped storage, rules enforced in SQLite, canonical key codecs, loader and application obligations, descriptive metadata, and missing inputs. An inferred relationship can have a SQLite foreign key and still require the loader to supply its values.
+
+An unclassified entry identifies a rule the coverage report has yet to classify. Status counts describe the listed features.
+
 ## Alternate keys
 
 The Core vocabulary defines two record types for an alternate key. `AlternateKey` describes the key, and each `PropertyRef` names one member. The enclosing expression supplies an omitted type. For an explicit type, the compiler resolves its name in the annotation document and checks its complex-type ancestry. If it cannot verify a record type, `mapping.json` gives the reason under `status: application` and the recipe omits the unique constraint for that key. [OASIS CSDL record expressions](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_Record)

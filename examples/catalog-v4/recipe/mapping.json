@@ -565,6 +565,616 @@
     ],
     "singleton_tables": 1
   },
+  "coverage": {
+    "version": 1,
+    "counts": {
+      "application_required": 1,
+      "loader_required": 2,
+      "mapped": 12,
+      "metadata_only": 1,
+      "sqlite_enforced": 14,
+      "unavailable": 1,
+      "unclassified": 4
+    },
+    "features": [
+      {
+        "target": "Example.Details/Label",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Details__Label"
+          }
+        ],
+        "kind": "facet",
+        "feature": "DefaultValue",
+        "value": "Standard",
+        "status": "loader_required",
+        "reason": "Apply member defaults when the enclosing value is present."
+      },
+      {
+        "target": "Example.Details/Label",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Details__Label"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Edm.String",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "kind": "annotation",
+        "target": "Example.Item",
+        "feature": "Org.OData.Core.V1.Description",
+        "qualifier": null,
+        "status": "metadata_only",
+        "reason": "Descriptive metadata.",
+        "targets": []
+      },
+      {
+        "kind": "facet",
+        "target": "Example.Item",
+        "feature": "OpenType",
+        "value": "true",
+        "status": "application_required",
+        "reason": "Select explicit storage projections for dynamic properties.",
+        "targets": [
+          {
+            "object": "Item",
+            "column": null
+          }
+        ]
+      },
+      {
+        "target": "Example.Item/Amount",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Amount"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Precision",
+        "value": "12",
+        "status": "sqlite_enforced",
+        "reason": "SQLite checks the decimal precision or scale."
+      },
+      {
+        "target": "Example.Item/Amount",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Amount"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Scale",
+        "value": "3",
+        "status": "sqlite_enforced",
+        "reason": "SQLite checks the decimal precision or scale."
+      },
+      {
+        "target": "Example.Item/Amount",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Amount"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Edm.Decimal",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Example.Item/Details",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Details__Label"
+          },
+          {
+            "object": "Item",
+            "column": "Details__present"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "E.Details",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Example.Item/Purchases",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Partner",
+        "value": "Item",
+        "status": "unclassified",
+        "reason": "No classified scalar storage rule for this facet."
+      },
+      {
+        "target": "Example.Item/Purchases",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "navigation",
+        "feature": "storage",
+        "value": "Collection(E.Purchase)",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Example.Item/State",
+        "targets": [
+          {
+            "object": "@enum/Example.State",
+            "column": "is_canonical"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "name"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "value"
+          },
+          {
+            "object": "Item",
+            "column": "State"
+          }
+        ],
+        "kind": "facet",
+        "feature": "DefaultValue",
+        "value": "Open",
+        "status": "sqlite_enforced",
+        "reason": "The stored columns declare a SQL default."
+      },
+      {
+        "target": "Example.Item/State",
+        "targets": [
+          {
+            "object": "@enum/Example.State",
+            "column": "is_canonical"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "name"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "value"
+          },
+          {
+            "object": "Item",
+            "column": "State"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "sqlite_enforced",
+        "reason": "SQLite rejects null for each applicable stored value."
+      },
+      {
+        "target": "Example.Item/State",
+        "targets": [
+          {
+            "object": "@enum/Example.State",
+            "column": "is_canonical"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "name"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "value"
+          },
+          {
+            "object": "Item",
+            "column": "State"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "E.State",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Example.Item/Tags",
+        "targets": [
+          {
+            "object": "Item__Tags",
+            "column": null
+          },
+          {
+            "object": "Item__Tags",
+            "column": "ordinal"
+          },
+          {
+            "object": "Item__Tags",
+            "column": "owner__Id"
+          },
+          {
+            "object": "Item__Tags",
+            "column": "value"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "unclassified",
+        "reason": "Collection and item nullability depend on the metadata version."
+      },
+      {
+        "target": "Example.Item/Tags",
+        "targets": [
+          {
+            "object": "Item__Tags",
+            "column": null
+          },
+          {
+            "object": "Item__Tags",
+            "column": "ordinal"
+          },
+          {
+            "object": "Item__Tags",
+            "column": "owner__Id"
+          },
+          {
+            "object": "Item__Tags",
+            "column": "value"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Collection(Edm.String)",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "kind": "entity",
+        "target": "Example.Purchase",
+        "feature": "key",
+        "status": "sqlite_enforced",
+        "reason": "SQLite checks the primary key of each stored row.",
+        "targets": [
+          {
+            "object": "Purchase",
+            "column": "@set"
+          },
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ]
+      },
+      {
+        "kind": "relationship",
+        "target": "Example.Purchase.Item",
+        "origin": "declared",
+        "targets": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "feature": "referential_integrity",
+        "status": "sqlite_enforced",
+        "reason": "The generated foreign keys verify related rows."
+      },
+      {
+        "target": "Example.Purchase/Id",
+        "targets": [
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "sqlite_enforced",
+        "reason": "SQLite rejects null for each applicable stored value."
+      },
+      {
+        "target": "Example.Purchase/Id",
+        "targets": [
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Edm.Int32",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Example.Purchase/Item",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "unclassified",
+        "reason": "No classified scalar storage rule for this facet."
+      },
+      {
+        "target": "Example.Purchase/Item",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Partner",
+        "value": "Purchases",
+        "status": "unclassified",
+        "reason": "No classified scalar storage rule for this facet."
+      },
+      {
+        "target": "Example.Purchase/Item",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "navigation",
+        "feature": "storage",
+        "value": "E.Item",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Example.Purchase/ItemId",
+        "targets": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "sqlite_enforced",
+        "reason": "SQLite rejects null for each applicable stored value."
+      },
+      {
+        "target": "Example.Purchase/ItemId",
+        "targets": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Edm.String",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "kind": "entity",
+        "target": "Example.Record",
+        "feature": "key",
+        "status": "sqlite_enforced",
+        "reason": "SQLite checks the primary key of each stored row.",
+        "targets": [
+          {
+            "object": "Record",
+            "column": "Id"
+          }
+        ]
+      },
+      {
+        "target": "Example.Record/Id",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Record",
+            "column": "Id"
+          }
+        ],
+        "kind": "facet",
+        "feature": "MaxLength",
+        "value": "40",
+        "status": "sqlite_enforced",
+        "reason": "SQLite checks character or byte length."
+      },
+      {
+        "target": "Example.Record/Id",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Record",
+            "column": "Id"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "sqlite_enforced",
+        "reason": "SQLite rejects null for each applicable stored value."
+      },
+      {
+        "target": "Example.Record/Id",
+        "targets": [
+          {
+            "object": "Item",
+            "column": "Id"
+          },
+          {
+            "object": "Record",
+            "column": "Id"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Edm.String",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "kind": "entity",
+        "target": "Other.Comment",
+        "feature": "key",
+        "status": "sqlite_enforced",
+        "reason": "SQLite checks the primary key of each stored row.",
+        "targets": [
+          {
+            "object": "Comment",
+            "column": "Id"
+          }
+        ]
+      },
+      {
+        "kind": "relationship",
+        "target": "Other.Comment.Purchase",
+        "origin": "inferred",
+        "targets": [
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_@set"
+          },
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_Id"
+          }
+        ],
+        "feature": "referential_integrity",
+        "status": "sqlite_enforced",
+        "reason": "The generated foreign keys verify related rows."
+      },
+      {
+        "kind": "relationship",
+        "target": "Other.Comment.Purchase",
+        "origin": "inferred",
+        "targets": [
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_@set"
+          },
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_Id"
+          }
+        ],
+        "feature": "relationship_values",
+        "status": "loader_required",
+        "reason": "Supply values for the inferred relationship when loading rows."
+      },
+      {
+        "target": "Other.Comment/Id",
+        "targets": [
+          {
+            "object": "Comment",
+            "column": "Id"
+          }
+        ],
+        "kind": "facet",
+        "feature": "Nullable",
+        "value": "false",
+        "status": "sqlite_enforced",
+        "reason": "SQLite rejects null for each applicable stored value."
+      },
+      {
+        "target": "Other.Comment/Id",
+        "targets": [
+          {
+            "object": "Comment",
+            "column": "Id"
+          }
+        ],
+        "kind": "property",
+        "feature": "storage",
+        "value": "Edm.Int32",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "target": "Other.Comment/Purchase",
+        "targets": [
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_@set"
+          },
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "@set"
+          },
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ],
+        "kind": "navigation",
+        "feature": "storage",
+        "value": "E.Purchase",
+        "status": "mapped",
+        "reason": "Mapped to the listed SQLite objects."
+      },
+      {
+        "kind": "reference",
+        "target": "https://metadata.invalid/core.xml",
+        "feature": "Org.OData.Core.V1",
+        "status": "unavailable",
+        "reason": "The referenced metadata was unavailable.",
+        "targets": []
+      }
+    ]
+  },
   "input_sha256": {
     "metadata": "a16eb10d4a5fbdc65df6f5739ead93edf5609a1121dd1062972e870a5fffca90"
   },

@@ -518,6 +518,47 @@ def allowed_value_coverage(report: MappingReport, objects: SqlObjects) -> Iterat
     yield "</details>"
 
 
+def feature_coverage_view(report: MappingReport, objects: SqlObjects) -> Iterator[str]:
+    """Render the same coverage rows and counts as mapping.json."""
+    coverage = report.get("coverage")
+    if not coverage:
+        return
+    labels = {
+        "sqlite_enforced": "Enforced by SQLite",
+        "codec_validated": "Validated by a codec",
+        "loader_required": "Loader required",
+        "application_required": "Application required",
+        "unavailable": "Missing input",
+        "unmapped": "No storage target",
+        "unclassified": "Unclassified",
+        "mapped": "Mapped storage",
+        "metadata_only": "Metadata only",
+    }
+    yield '<details id="feature-coverage"><summary>Per-feature coverage</summary>'
+    yield "<p>Mapped storage identifies a destination. Enforcement is reported separately.</p>"
+    for status, label in labels.items():
+        if count := coverage["counts"].get(status):
+            yield f"<details><summary>{escape(label)} ({count})</summary><ul>"
+            for entry in coverage["features"]:
+                if entry["status"] != status:
+                    continue
+                feature = entry["feature"]
+                if qualifier := entry.get("qualifier"):
+                    feature += f"#{qualifier}"
+                value = f' = {code(entry["value"])}' if entry.get("value") is not None else ""
+                origin = f' · {escape(entry["origin"].capitalize())}' if "origin" in entry else ""
+                targets = ", ".join(
+                    objects.link(item["object"], item["column"]) for item in entry["targets"]
+                )
+                storage = f" · {targets}" if targets else ""
+                yield (
+                    f'<li>{code(entry["target"])} · {code(feature)}{value}{origin} · '
+                    f'{escape(entry["reason"])}{storage}</li>'
+                )
+            yield "</ul></details>"
+    yield "</details>"
+
+
 def missing_inputs(report: MappingReport) -> Iterator[str]:
     """Identify external schema or annotation selections omitted from the compiled recipe."""
     for key, title, selectors in (
@@ -579,6 +620,7 @@ def schema_html(db: sqlite3.Connection, model: Model | None, report: MappingRepo
             f"<pre>{code(settings)}</pre></details>"
         )
     lines.extend(missing_inputs(report))
+    lines.extend(feature_coverage_view(report, objects))
     lines.extend(allowed_value_coverage(report, objects))
     if inventory := report.get("choice_inventory"):
         matched = inventory["matched_entity_sets"]

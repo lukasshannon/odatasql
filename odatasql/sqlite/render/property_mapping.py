@@ -24,6 +24,7 @@ class MappingRow:
     targets: tuple[StorageTarget, ...]
     note: str = ""
     occurrence: str = ""
+    declaration: str = ""
 
     def with_collection_order(self, order: dict) -> MappingRow:
         """Link a structural collection to its position columns and explain their use."""
@@ -249,6 +250,7 @@ class PropertyMappings:
         path: str,
         note: str = "",
         facets: str = "",
+        declaration_path: str = "",
     ) -> Iterator[MappingRow]:
         """Follow a structural property into scalar columns, embedded members, or owned item tables."""
         for table in tables:
@@ -262,6 +264,7 @@ class PropertyMappings:
                     edm_type + facets,
                     ((table, None), *item_columns),
                     f"Recursive items share this table. Rows for {member_name} use {discriminator} = '{member_name}'. {note}".rstrip(),
+                    declaration=declaration_path,
                 )
                 if "root_occurrence" in member:
                     for label, order in (
@@ -321,7 +324,11 @@ class PropertyMappings:
                 guidance += " Combine named flags with bitwise OR."
             note = " ".join(filter(None, (note, guidance)))
         yield MappingRow(
-            source, edm_type + facets, tuple(dict.fromkeys(targets)), note
+            source,
+            edm_type + facets,
+            tuple(dict.fromkeys(targets)),
+            note,
+            declaration=declaration_path,
         ).with_collection_order(order)
         declaration = self.model.elements.get(qualified)
         if declaration is None or not declaration.tag.endswith("}ComplexType"):
@@ -344,6 +351,7 @@ class PropertyMappings:
                         self.property_note(
                             base, name, "Related entities are stored in their target table."
                         ),
+                        declaration=f"{base}/{name}",
                     )
                     continue
                 if not member.tag.endswith("}Property"):
@@ -356,6 +364,7 @@ class PropertyMappings:
                     path + "/" + name,
                     note=self.property_note(base, name),
                     facets=property_facets(self.model, member),
+                    declaration_path=f"{base}/{name}",
                 )
 
         yield from self.projected_rows(tables, path, prefix + "/")
@@ -383,7 +392,11 @@ class PropertyMappings:
         typ += property_facets(self.model, prop)
         if relation is None:
             return MappingRow(
-                name, typ, (), self.property_note(owner, name, "No compiled relationship.")
+                name,
+                typ,
+                (),
+                self.property_note(owner, name, "No compiled relationship."),
+                declaration=f"{owner}/{name}",
             )
         entities = self.report["entities"]
         fields: list[StorageTarget] = []
@@ -414,7 +427,11 @@ class PropertyMappings:
             note += f" SQLite checks for {bound} related row at commit."
             fields.extend((rule["table"], column) for column in rule["columns"])
         return MappingRow(
-            name, typ, tuple(dict.fromkeys(fields)), self.property_note(owner, name, note)
+            name,
+            typ,
+            tuple(dict.fromkeys(fields)),
+            self.property_note(owner, name, note),
+            declaration=f"{owner}/{name}",
         )
 
     def entity_storage(self, name: str) -> tuple[list[StorageTarget], str]:
@@ -495,6 +512,7 @@ class PropertyMappings:
                                 key,
                                 self.property_note(owner, key, note),
                                 property_facets(self.model, prop),
+                                declaration_path=f"{owner}/{key}",
                             )
                         )
                     elif prop.tag.endswith("}NavigationProperty"):

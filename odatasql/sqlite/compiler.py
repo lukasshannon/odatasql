@@ -11,6 +11,7 @@ from itertools import chain, pairwise
 from xml.etree.ElementTree import Element
 
 from odatasql.schema.namespaces import edm_child, edm_children
+from odatasql.sqlite.coverage import ColumnEvidence, feature_coverage
 from odatasql.sqlite.navigation.containment import containment_scopes
 from odatasql.sqlite.navigation.relationships import (
     constrain_related_values,
@@ -25,7 +26,7 @@ from odatasql.sqlite.navigation.relationships import (
 )
 from odatasql.sqlite.navigation.subtype_cardinality import install_cardinality
 from odatasql.sqlite.navigation.subtype_deletes import install_subtype_delete
-from odatasql.sqlite.render.property_mapping import PropertyMappings
+from odatasql.sqlite.render.property_mapping import PropertyMappings, StorageTarget
 from odatasql.sqlite.sources.references import EDM
 from odatasql.sqlite.storage.abstract_types import require_concrete_instance
 from odatasql.sqlite.storage.choices import choice_storage_type, choice_tables
@@ -790,6 +791,7 @@ def render_schema(
     recursive_deletes: bool,
     supplemental_ddl: Sequence[str],
     collection_mappings: Mapping[str, dict],
+    coverage_columns: dict[StorageTarget, ColumnEvidence],
 ) -> tuple[str, dict, dict, dict, dict[str, int]]:
     """Render executable DDL and collect the storage metadata used by recipe consumers."""
     entities: dict[str, MappingReport] = {}
@@ -839,6 +841,14 @@ def render_schema(
                     f"({q(guard)} = 0 OR {check})" for check in checks
                 ]
             fields.append(descriptor.definition(include_default=guard is None))
+            coverage_columns[table.name, physical] = ColumnEvidence(
+                required=descriptor.required,
+                conditional_required=physical in table.required_when_present,
+                default=descriptor.default is not None and guard is None,
+                conditional_default=descriptor.default is not None and guard is not None,
+                checks=bool(descriptor.checks),
+                key_codec=descriptor.key_codec,
+            )
             if descriptor.default is not None and guard is not None:
                 value = descriptor.default
                 member_defaults.setdefault(table.name, {})[physical] = {
@@ -1134,6 +1144,7 @@ def compile_model(
     ]
     domains = allowed_values.mapping(model, containers, [*tables.values(), *collections])
     choice_ddl, choice_report = choice_tables(choices or {}, table_names)
+    coverage_columns: dict[StorageTarget, ColumnEvidence] = {}
     sql, entities, enums, member_defaults, sqlite_counts = render_schema(
         model,
         tables,
@@ -1142,6 +1153,7 @@ def compile_model(
         recursive_deletes=recursive_deletes,
         supplemental_ddl=[*alternate_key_ddl, *choice_ddl],
         collection_mappings={entry["collection_table"]: entry for entry in structured},
+        coverage_columns=coverage_columns,
     )
     for name, stream in media.items():
         entities[name]["media_stream"] = stream
@@ -1318,12 +1330,16 @@ def compile_model(
         report["summary"]["media_stream_tables"] = len(streams)
     if singletons:
         report["summary"]["singleton_tables"] = len(singletons)
+    declaration_targets: dict[str, list[StorageTarget]] = defaultdict(list)
     for entity, rows in PropertyMappings(model, report).entity_properties():
         path_targets: dict[str, list[tuple[str, str | None]]] = defaultdict(list)
         for row in rows:
             path_targets[row.source].extend(row.targets)
+            if row.declaration:
+                declaration_targets[row.declaration].extend(row.targets)
         report["entities"][entity]["property_targets"] = {
             path: [{"object": name, "column": column} for name, column in dict.fromkeys(targets)]
             for path, targets in path_targets.items()
         }
+    report["coverage"] = feature_coverage(model, report, declaration_targets, coverage_columns)
     return sql, report
