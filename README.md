@@ -14,10 +14,10 @@ Review `mapping.json` for inferred relationships and rules the loader must enfor
 
 Use Python 3.12 or later with SQLite 3.38 or later. Check the SQLite version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 
-Install the public v1.2.0 wheel directly from GitHub.
+Install the public v1.2.0 wheel directly from GitHub. The URL pins the SHA-256 digest of the tested wheel.
 
 ```sh
-python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.2.0/odatasql-1.2.0-py3-none-any.whl"
+python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.2.0/odatasql-1.2.0-py3-none-any.whl#sha256=fa4510b137cb2d2d2d9f8c3ee26c2c9db2fb9690036b7d691943e542d18cf57f"
 ```
 
 ### Install from source
