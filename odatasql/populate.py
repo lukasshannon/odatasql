@@ -13,7 +13,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -37,6 +37,7 @@ from odatasql.http import (
     preserve_request_settings,
     read_request_options,
 )
+from odatasql.population_reporting import PopulationMetrics
 from odatasql.sqlite.population_constraints import (
     ForeignKeyPositions,
     PopulationRowError,
@@ -63,11 +64,18 @@ __all__ = [
 class PopulationHTTP:
     """Send bounded, paced requests across all entity-set and navigation pages."""
 
-    def __init__(self, session: requests.Session, delay: float, max_requests: int | None) -> None:
+    def __init__(
+        self,
+        session: requests.Session,
+        delay: float,
+        max_requests: int | None,
+        metrics: PopulationMetrics,
+    ) -> None:
         self.session = session
         self.delay = delay
         self.max_requests = max_requests
         self.requests = 0
+        self.metrics = metrics
 
     def get(
         self, url: str, *, timeout: tuple[int, int], allow_redirects: bool, stream: bool = False
@@ -78,19 +86,29 @@ class PopulationHTTP:
             if self.max_requests is not None and self.requests >= self.max_requests:
                 raise RequestBudgetExceeded("Population request budget reached.")
             if wait:
+                started = time.perf_counter()
                 try:
                     time.sleep(wait)
                 except (OverflowError, OSError) as exc:
                     raise RequestBudgetExceeded(
                         "Population delay exceeds the platform sleep range."
                     ) from exc
+                finally:
+                    elapsed = time.perf_counter() - started
+                    pacing = elapsed * (self.delay / wait)
+                    self.metrics.add("pacing_seconds", pacing)
+                    self.metrics.add("retry_wait_seconds", elapsed - pacing)
             self.requests += 1
+            started = time.perf_counter()
             try:
                 response = self.session.get(
                     url, timeout=timeout, allow_redirects=allow_redirects, stream=stream
                 )
             except requests.RequestException as exc:
                 raise RequestFailure(f"HTTP request failed ({type(exc).__name__}).") from None
+            finally:
+                self.metrics.add("response_seconds", time.perf_counter() - started)
+            self.metrics.record_error(response, url, self.session.headers)
             if response.status_code not in (429, 503) or attempt == 2:
                 return response
             wait = max(
@@ -429,6 +447,7 @@ class InferredForeignKey:
     navigation: str
     source_role: str
     collection: bool
+    relationship: str | None = None
 
     def targets(
         self, session: requests.Session | PopulationHTTP, url: str, row: dict, limit: int
@@ -474,7 +493,11 @@ class InferredForeignKey:
 
 
 def inferred_keys(
-    report: dict, sets: list[tuple[str, dict]], *, unresolved: list[dict] | None = None
+    report: dict,
+    sets: list[tuple[str, dict]],
+    *,
+    unresolved: list[dict] | None = None,
+    excluded_routes: dict[str, list[str]] | None = None,
 ) -> list[InferredForeignKey]:
     """Select a usable expansion direction for each inferred foreign key."""
     routes = {entity["table"]: name for name, entity in sets}
@@ -488,13 +511,17 @@ def inferred_keys(
         if relation["mapping"] != "inferred" and not relation.get("inferred_key_columns"):
             continue
         candidates = []
+        excluded_sources: set[str] = set()
         for source, role in relation["navigation_sources"].items():
             owner = dependent_type if role == "dependent" else principal_type
-            source_route = routes.get(report["entities"][owner]["table"])
+            source_table = report["entities"][owner]["table"]
+            source_route = routes.get(source_table)
             prefix = owner + "."
             navigation = source.removeprefix(prefix)
             if source_route and source.startswith(prefix) and navigation.isidentifier():
                 candidates.append((role, source_route, navigation))
+            elif not source_route and source.startswith(prefix) and navigation.isidentifier():
+                excluded_sources.update((excluded_routes or {}).get(source_table, ()))
         columns = relation["sql_columns"]
         if relation["mapping"] != "inferred":
             generated = set(relation["inferred_key_columns"])
@@ -503,14 +530,21 @@ def inferred_keys(
             reason = "no selected root navigation can resolve the relationship"
             if unresolved is None:
                 raise ValueError(f"{relation['id']}: {reason}.")
-            unresolved.append(
-                {
-                    "relationship": relation["id"],
-                    "table": dependent["table"],
-                    "columns": [child for child, _ in columns],
-                    "reason": reason,
-                }
-            )
+            detail = {
+                "relationship": relation["id"],
+                "table": dependent["table"],
+                "columns": [child for child, _ in columns],
+                "reason": reason,
+            }
+            blockers = excluded_sources if not candidates else set()
+            if principal["table"] not in routes:
+                blockers.update((excluded_routes or {}).get(principal["table"], ()))
+            if blockers:
+                unresolved.extend(
+                    {**detail, "source_set": name, "cause": "excluded"} for name in sorted(blockers)
+                )
+            else:
+                unresolved.append(detail)
             continue
         role, route, navigation = min(candidates)
         result.append(
@@ -522,6 +556,7 @@ def inferred_keys(
                 navigation,
                 role,
                 relation["multiplicities"][0 if role == "dependent" else 1] == "*",
+                relation["id"],
             )
         )
     return result
@@ -582,6 +617,7 @@ def resolve_keys(
     legacy: bool,
     unresolved: list[dict] | None = None,
     paging: CollectionPaging | None = None,
+    abort_on_error: bool = False,
 ) -> tuple[dict[str, dict[tuple, dict[str, object]]], dict[str, set[tuple]]]:
     """Index foreign keys and discard a failed expansion as a unit in skip mode."""
     by_table: dict[str, dict[tuple, dict[str, object]]] = {}
@@ -590,9 +626,15 @@ def resolve_keys(
         table_name = plan.dependent["table"]
         table = by_table.setdefault(table_name, {})
         try:
-            rows, source_table, seen = expanded_keys(
-                session, base, plan, limit, legacy=legacy, paging=paging
+            measured = (
+                session.metrics.measure_set(plan.source_route, "relationship")
+                if isinstance(session, PopulationHTTP)
+                else nullcontext()
             )
+            with measured:
+                rows, source_table, seen = expanded_keys(
+                    session, base, plan, limit, legacy=legacy, paging=paging
+                )
             if source_table in observed and observed[source_table] != seen:
                 raise ValueError("Expanded queries returned different root entities.")
             for key, values in rows.items():
@@ -602,26 +644,62 @@ def resolve_keys(
                 ):
                     raise ValueError("Expanded navigations assign conflicting foreign keys.")
         except (RequestFailure, ValueError, TypeError, KeyError) as exc:
+            if unresolved is not None:
+                unresolved.append(
+                    {
+                        "relationship": plan.relationship,
+                        "source_set": plan.source_route,
+                        "cause": "failed",
+                        "navigation": plan.navigation,
+                        "table": table_name,
+                        "columns": [child for child, _ in plan.columns],
+                        **report_failure(exc),
+                    }
+                )
             if (
                 unresolved is None
+                or abort_on_error
                 or isinstance(exc, RequestBudgetExceeded)
                 or (isinstance(exc, RequestFailure) and exc.status == 401)
             ):
                 raise
-            unresolved.append(
-                {
-                    "source_set": plan.source_route,
-                    "navigation": plan.navigation,
-                    "table": table_name,
-                    "columns": [child for child, _ in plan.columns],
-                    **report_failure(exc),
-                }
-            )
             continue
         observed[source_table] = seen
         for key, values in rows.items():
             table.setdefault(key, {}).update(values)
     return by_table, observed
+
+
+def link_failed_relationships(
+    plans: list[InferredForeignKey],
+    sets: list[tuple[str, dict]],
+    skipped: list[dict],
+    unresolved: list[dict],
+) -> None:
+    """Connect inferred relationships to root sets that failed to load."""
+    routes = {entity["table"]: name for name, entity in sets}
+    failures = {item["name"]: item for item in skipped if item["reason"] != "excluded"}
+    known = {(item.get("relationship"), item.get("source_set")): item for item in unresolved}
+    for plan in plans:
+        for name in sorted({plan.source_route, routes[plan.principal["table"]]} & failures.keys()):
+            failure = failures[name]
+            detail = {
+                "relationship": plan.relationship,
+                "table": plan.dependent["table"],
+                "columns": [child for child, _ in plan.columns],
+                "source_set": name,
+                "cause": "failed",
+                "reason": failure["reason"],
+            }
+            if "http_status" in failure:
+                detail["http_status"] = failure["http_status"]
+            prior = known.get((plan.relationship, name))
+            if prior is None:
+                unresolved.append(detail)
+            else:
+                prior["set_failure"] = {
+                    key: failure[key] for key in ("reason", "http_status") if key in failure
+                }
 
 
 def report_failure(exc: Exception) -> dict:
@@ -877,6 +955,7 @@ def open_transport(
     delay: float,
     budget: int | None,
     *,
+    metrics: PopulationMetrics,
     session: requests.Session | None = None,
     session_factory: Callable[[], requests.Session] | None = None,
     configure: bool = True,
@@ -894,7 +973,7 @@ def open_transport(
             RequestOptions(options.token, trust_env=active.trust_env).configure(active)
         if active.headers.get("Accept") in (None, "*/*"):
             active.headers["Accept"] = "application/json"
-        yield PopulationHTTP(active, delay, budget)
+        yield PopulationHTTP(active, delay, budget, metrics)
 
 
 def probe_sets(
@@ -907,8 +986,11 @@ def probe_sets(
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     query_options: dict[str, dict[str, str]] | None = None,
+    report_service_errors: bool = False,
 ) -> dict:
     """Check selected root collection routes with $top=1 and return only HTTP evidence."""
+    started = time.perf_counter()
+    metrics = PopulationMetrics(request_options, report_service_errors)
     uri, schema = population_source(capture, service_url)
     validate_transport(uri, request_options, delay, max_requests)
     queries = query_options_for_sets({} if query_options is None else query_options)
@@ -916,7 +998,7 @@ def probe_sets(
     base = uri.removesuffix("$metadata")
     probes = [{"name": item["name"], "state": "pending"} for item in selected]
     stop_reason = None
-    with open_transport(request_options, delay, max_requests) as http:
+    with open_transport(request_options, delay, max_requests, metrics=metrics) as http:
         for item, result in zip(selected, probes, strict=True):
             name = item["name"]
             if not item["root_collection"] or not name.isidentifier():
@@ -925,9 +1007,10 @@ def probe_sets(
             url = query_url(base + quote(name, safe=""), queries.get(name, {}) | {"$top": "1"})
             start = http.requests
             try:
-                with http.get(
-                    url, timeout=(15, 60), allow_redirects=False, stream=True
-                ) as response:
+                with (
+                    metrics.measure_set(name, "probe"),
+                    http.get(url, timeout=(15, 60), allow_redirects=False, stream=True) as response,
+                ):
                     status = response.status_code
                     result.update(state="checked", http_status=status)
                     if status == 401:
@@ -946,6 +1029,7 @@ def probe_sets(
         "skipped_sets": skipped,
         "request_count": http.requests,
         "stop_reason": stop_reason,
+        **metrics.report(started),
     }
 
 
@@ -964,6 +1048,7 @@ def populate(
     max_requests: int | None = None,
     on_error: str = "abort",
     on_row_error: str = "skip-set",
+    report_service_errors: bool = False,
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     repair_missing_references: bool = False,
@@ -977,6 +1062,7 @@ def populate(
     Supply either a complete capture or a local EDMX file and service URL. The
     caller owns a supplied session. Sessions returned by the factory are closed.
     """
+    clock_start = time.perf_counter()
     started = datetime.now(timezone.utc).isoformat()
     if out.is_symlink() or out.exists() and (not replace or not out.is_file()):
         raise ValueError("Choose a new SQLite output file or use --replace.")
@@ -1011,6 +1097,7 @@ def populate(
         token, trust_env=session.trust_env if session else False
     )
     validate_transport(uri, options, delay, max_requests)
+    metrics = PopulationMetrics(options, report_service_errors)
     selected, skipped = select_sets(schema, include, exclude, queries)
     legacy = any(
         (item.get("namespace") or "").startswith("http://schemas.microsoft.com/ado/")
@@ -1032,7 +1119,14 @@ def populate(
         recipe = compile_recipe(capture, staging / "recipe", metadata_uri=uri)
         sets = flat_records(recipe, selected)
         fallback = unresolved if on_error == "skip" or include or exclude else None
-        plans = inferred_keys(recipe, sets, unresolved=fallback)
+        excluded = {entry["name"] for entry in skipped}
+        excluded_routes: dict[str, list[str]] = {}
+        for entry in schema["entity_sets"]:
+            if entry["name"] in excluded and (
+                entity := recipe["entities"].get(entry["entity_type"])
+            ):
+                excluded_routes.setdefault(entity["table"], []).append(entry["name"])
+        plans = inferred_keys(recipe, sets, unresolved=fallback, excluded_routes=excluded_routes)
         generated: dict[str, set[str]] = {}
         for plan in plans:
             generated.setdefault(plan.dependent["table"], set()).update(
@@ -1043,6 +1137,7 @@ def populate(
             options,
             delay,
             max_requests,
+            metrics=metrics,
             session=session,
             session_factory=session_factory,
             configure=request_options is not None,
@@ -1053,7 +1148,8 @@ def populate(
                 db.execute(f"PRAGMA {setting} = {value}")
             positions = ForeignKeyPositions(db, sets)
 
-            def failed_row_report() -> None:
+            def failed_report() -> None:
+                link_failed_relationships(plans, sets, skipped, unresolved)
                 save_failed_row_report(
                     staging,
                     out,
@@ -1063,6 +1159,8 @@ def populate(
                         "request_count": http.requests,
                         "skipped_sets": skipped,
                         "skipped_set_summary": skipped_set_summary(skipped),
+                        "unresolved_relationships": unresolved,
+                        **metrics.report(clock_start),
                     },
                 )
 
@@ -1070,45 +1168,57 @@ def populate(
                 db.execute("BEGIN")
                 db.execute("PRAGMA defer_foreign_keys = ON")
                 base = uri.removesuffix("$metadata")
-                inferred, observed = resolve_keys(
-                    http,
-                    base,
-                    plans,
-                    page_limit,
-                    legacy=legacy,
-                    unresolved=fallback,
-                    paging=paging,
-                )
+                try:
+                    inferred, observed = resolve_keys(
+                        http,
+                        base,
+                        plans,
+                        page_limit,
+                        legacy=legacy,
+                        unresolved=unresolved,
+                        paging=paging,
+                        abort_on_error=fallback is None,
+                    )
+                except RequestFailure:
+                    if report_service_errors:
+                        failed_report()
+                    raise
                 for item in unresolved:
                     generated.setdefault(item["table"], set()).update(item["columns"])
                 for name, entity in sets:
                     table = entity["table"]
                     try:
-                        count = load_set(
-                            db,
-                            http,
-                            name,
-                            entity,
-                            base,
-                            page_limit,
-                            legacy=legacy,
-                            references=inferred.get(table, {}),
-                            expected=observed.get(table),
-                            generated=generated.get(table, set()),
-                            paging=paging,
-                            positions=positions,
-                            row_errors=row_errors,
-                            skipped_rows=skipped_rows,
-                            on_row_error=on_row_error,
-                        )
+                        with metrics.measure_set(name, "load"):
+                            count = load_set(
+                                db,
+                                http,
+                                name,
+                                entity,
+                                base,
+                                page_limit,
+                                legacy=legacy,
+                                references=inferred.get(table, {}),
+                                expected=observed.get(table),
+                                generated=generated.get(table, set()),
+                                paging=paging,
+                                positions=positions,
+                                row_errors=row_errors,
+                                skipped_rows=skipped_rows,
+                                on_row_error=on_row_error,
+                            )
                     except (RequestFailure, sqlite3.Error, ValueError, TypeError) as exc:
                         if (
                             on_error != "skip"
                             or isinstance(exc, RequestBudgetExceeded)
                             or (isinstance(exc, RequestFailure) and exc.status == 401)
                         ):
-                            if row_errors:
-                                failed_row_report()
+                            if (
+                                row_errors
+                                or report_service_errors
+                                and isinstance(exc, RequestFailure)
+                            ):
+                                skipped.append({"name": name, **report_failure(exc)})
+                                failed_report()
                             raise
                         skipped.append({"name": name, **report_failure(exc)})
                         continue
@@ -1126,7 +1236,7 @@ def populate(
                         repair=repair_missing_references,
                     )
                 except PopulationRowError:
-                    failed_row_report()
+                    failed_report()
                     raise
                 if db.execute("PRAGMA foreign_key_check").fetchone():
                     raise ValueError("The service rows violate the generated foreign keys.")
@@ -1136,6 +1246,7 @@ def populate(
                     item["rows"] = db.execute(
                         f"SELECT count(*) FROM {q(item['table'])}"
                     ).fetchone()[0]
+            link_failed_relationships(plans, sets, skipped, unresolved)
             report.update(
                 loaded_sets=loaded,
                 skipped_sets=skipped,
@@ -1144,6 +1255,7 @@ def populate(
                 unresolved_relationships=unresolved,
                 request_count=http.requests,
                 paging_fallback_sets=sorted(paging.fallback_sets),
+                **metrics.report(clock_start),
             )
         publish_population(database, out, report, replace=replace)
     return sum(item["rows"] for item in loaded)
@@ -1192,6 +1304,11 @@ def add_population_arguments(parser: argparse.ArgumentParser, *, allow_probe: bo
     parser.add_argument("--max-requests", type=int)
     parser.add_argument("--on-error", choices=("abort", "skip"), default="abort")
     parser.add_argument(
+        "--report-service-errors",
+        action="store_true",
+        help="include sanitized OData error codes and first message lines",
+    )
+    parser.add_argument(
         "--on-row-error",
         choices=("skip-set", "skip-row"),
         default="skip-set",
@@ -1226,6 +1343,7 @@ def run_population(
             max_requests=args.max_requests,
             on_error=args.on_error,
             on_row_error=args.on_row_error,
+            report_service_errors=args.report_service_errors,
             include=args.include,
             exclude=args.exclude,
             repair_missing_references=args.repair_references,
@@ -1265,6 +1383,7 @@ def run_probe(
             include=args.include,
             exclude=args.exclude,
             query_options=args.query_options,
+            report_service_errors=args.report_service_errors,
         )
         body = json.dumps(report, indent=2) + "\n"
         if args.out is not None:

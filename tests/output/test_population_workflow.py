@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 import requests
@@ -725,6 +725,213 @@ def test_deferred_composite_key_failure_preserves_forward_references_by_policy(
     with closing(sqlite3.connect(db)) as connection:
         assert connection.execute("SELECT Id FROM Child").fetchall() == remaining
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
+
+
+@pytest.mark.parametrize("opt_in", [False, True])
+def test_service_error_report_is_opt_in_and_value_free(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    opt_in: bool,
+) -> None:
+    header = "employee project header"
+    filter_value = "Label eq 'fictitious-filter'"
+    error = {
+        "error": {
+            "code": "CannotRead",
+            "message": (
+                f"Cannot select 'private-row-value' or key 982173 with {TOKEN} and {TENANT}. "
+                f"Credential echo {quote(header, safe='')}. Query {filter_value}. "
+                + "Extra context " * 40
+                + "\nSecond line is private."
+            ),
+            "innererror": {"message": "private stack"},
+        },
+    }
+    wire(
+        METADATA,
+        {
+            "/Parents?%24filter=Label+eq+%27fictitious-filter%27": [(403, error, {})],
+            "/Children": [ok({"Id": 2, "ParentId": None})],
+        },
+    )
+    capture = snapshot(tmp_path)
+    query_file = tmp_path / "query.json"
+    query_file.write_text(json.dumps({"Parents": {"$filter": filter_value}}))
+    db = tmp_path / "data.db"
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(
+        [
+            "populate",
+            str(capture),
+            "--out",
+            str(db),
+            "--token-stdin",
+            "--header",
+            f"X-Tenant:{TENANT}",
+            "--header",
+            f"X-Custom:{header}",
+            "--query-options",
+            str(query_file),
+            "--on-error",
+            "skip",
+            *(["--report-service-errors"] if opt_in else []),
+        ]
+    )
+    raw = db.with_suffix(".db.report.json").read_text(encoding="utf-8")
+    report = json.loads(raw)
+    output = capsys.readouterr()
+    public = raw + output.out + output.err + caplog.text
+    for value in (
+        TOKEN,
+        TENANT,
+        header,
+        quote(header, safe=""),
+        "private-row-value",
+        "fictitious-filter",
+        "982173",
+        "Second line is private",
+        "private stack",
+    ):
+        assert value not in public
+    if opt_in:
+        (detail,) = report["service_errors"]
+        assert {key: value for key, value in detail.items() if key != "message"} == {
+            "http_status": 403,
+            "set": "Parents",
+            "phase": "load",
+            "code": "CannotRead",
+        }
+        assert detail["message"].startswith("Cannot select [redacted] or key [redacted]")
+        assert len(detail["message"]) == 240
+    else:
+        assert "service_errors" not in report and "Cannot select" not in public
+
+
+def test_opt_in_probe_error_handles_legacy_odata_message(wire: Callable, tmp_path: Path) -> None:
+    error = {
+        "odata.error": {"code": "LegacyDenied", "message": {"value": "Access denied\nprivate"}}
+    }
+    wire(METADATA, {"/Parents?%24top=1": [(403, error, {})]})
+    report = probe_sets(
+        snapshot(tmp_path),
+        request_options=options(),
+        include=("^Parents$",),
+        report_service_errors=True,
+    )
+    assert report["service_errors"] == [
+        {
+            "http_status": 403,
+            "set": "Parents",
+            "phase": "probe",
+            "code": "LegacyDenied",
+            "message": "Access denied",
+        }
+    ]
+
+
+def test_opt_in_aborted_service_error_writes_failure_report(wire: Callable, tmp_path: Path) -> None:
+    wire(METADATA, {"/Parents": [(401, {"error": {"code": "Expired", "message": TOKEN}}, {})]})
+    db = tmp_path / "data.db"
+    with pytest.raises(RequestFailure, match="401") as exc:
+        populate(snapshot(tmp_path), db, request_options=options(), report_service_errors=True)
+    raw = db.with_suffix(".db.failed.report.json").read_text()
+    assert TOKEN not in raw + str(exc.value)
+    report = json.loads(raw)
+    assert report["status"] == "failed"
+    assert report["service_errors"][0]["message"] == "[redacted]"
+    assert report["timing"]["sets"]["Parents"]["response_seconds"] > 0
+    assert not db.exists()
+
+
+@pytest.mark.parametrize("excluded", [False, True])
+def test_unresolved_relation_names_missing_principal_set(
+    wire: Callable, tmp_path: Path, excluded: bool
+) -> None:
+    metadata = METADATA.replace('<Property Name="ParentId" Type="Edm.Int32"/>', "").replace(
+        '<ReferentialConstraint Property="ParentId" ReferencedProperty="Id"/>', ""
+    )
+    replies = {"/Children": [ok({"Id": 3})]}
+    if not excluded:
+        replies.update(
+            {
+                "/Children?%24expand=Parent": [ok({"Id": 3, "Parent": {"Id": 5}})],
+                "/Parents": [(503, {}, {})] * 3,
+            }
+        )
+    calls, _ = wire(metadata, replies)
+    db = tmp_path / "data.db"
+    assert (
+        populate(
+            snapshot(tmp_path),
+            db,
+            request_options=options(),
+            on_error="skip",
+            exclude=("Parents",) if excluded else (),
+            repair_missing_references=True,
+        )
+        == 1
+    )
+    report = json.loads(db.with_suffix(".db.report.json").read_text())
+    (issue,) = report["unresolved_relationships"]
+    assert issue["relationship"] and issue["source_set"] == "Parents"
+    assert issue["cause"] == ("excluded" if excluded else "failed")
+    assert issue.get("http_status") == (None if excluded else 503)
+    assert ("/Children?%24expand=Parent" in calls) is not excluded
+
+
+def test_report_timing_separates_pacing_retry_wait_and_response(
+    wire: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wire(
+        METADATA,
+        {
+            "/Parents": [(429, {}, {"Retry-After": "5"}), ok({"Id": 1})],
+            "/Children": [ok({"Id": 2, "ParentId": 1})],
+        },
+    )
+    capture = snapshot(tmp_path)
+    now = 100.0
+    real_send = requests.Session.send
+
+    def advance(amount: float) -> None:
+        nonlocal now
+        now += amount
+
+    def send(
+        session: requests.Session, request: requests.PreparedRequest, **kwargs: object
+    ) -> requests.Response:
+        advance(0.25)
+        return real_send(session, request, **kwargs)
+
+    monkeypatch.setattr("time.sleep", advance)
+    monkeypatch.setattr("time.perf_counter", lambda: now)
+    monkeypatch.setattr(requests.Session, "send", send)
+    db = tmp_path / "data.db"
+    populate(capture, db, request_options=options(), delay=2)
+    summary = json.loads(db.with_suffix(".db.report.json").read_text())["timing"]
+    assert summary == {
+        "duration_seconds": 9.75,
+        "pacing_seconds": 6,
+        "retry_wait_seconds": 3,
+        "response_seconds": 0.75,
+        "sets": {
+            "Parents": {
+                "duration_seconds": 7.5,
+                "pacing_seconds": 4,
+                "retry_wait_seconds": 3,
+                "response_seconds": 0.5,
+            },
+            "Children": {
+                "duration_seconds": 2.25,
+                "pacing_seconds": 2,
+                "retry_wait_seconds": 0,
+                "response_seconds": 0.25,
+            },
+        },
+    }
 
 
 def test_fetch_with_one_prompt_and_report(

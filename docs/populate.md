@@ -61,6 +61,14 @@ With `--repair-references`, the loader first applies the requested repair to def
 
 The sibling `DATABASE.report.json` includes `row_errors` with constraint kinds, table and column names where SQLite identifies them, and one-based page and row positions. It includes `skipped_rows_by_constraint` and `skipped_set_summary` with counts by cause and HTTP status. Reports omit row and key values. An aborted load with row errors writes `DATABASE.failed.report.json` separately. Review the report before using a partial snapshot.
 
+### Service errors and timing
+
+Use `--report-service-errors` with `populate`, `populate --probe`, or `fetch` to include the OData code and the first 240 characters of the sanitized first message line. The report associates each error with its source set, phase, and HTTP status. It redacts known bearer tokens, request header values, query values, and common literals such as quoted text and numeric keys. Free-form messages may still contain service data. Leave the option off for reports that will be shared. When a population request aborts the run with this option enabled, the diagnostics go in `DATABASE.failed.report.json`.
+
+An `unresolved_relationships` entry identifies the failed or excluded `source_set` when known, along with the HTTP status when a request failed. If both the expansion and the later set read fail, `set_failure` gives the outcome of the set read.
+
+The `timing` section measures elapsed seconds and breaks out configured pacing, additional retry waits, and HTTP response time. Each attempted set has its own totals, including relationship expansion requests that originated there. The population total includes schema compilation and validation through report preparation. For `fetch`, this measures the population phase.
+
 Use `--replace` to publish a completed snapshot over an existing database while keeping the prior database at `DATABASE.previous`. Close the database first. A failed load leaves the existing database in place.
 
 ## Legacy JSON and schema changes

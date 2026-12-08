@@ -13,9 +13,9 @@
 
 - [x] **Constraint failures without values.** Reports show the table, columns, constraint kind, and page and row position for NOT NULL, CHECK, UNIQUE, FOREIGN KEY, and length failures. Use `--on-row-error {skip-set,skip-row}` to select a policy. The report counts skipped rows by constraint.
 - [x] **Skipped sets by cause.** The report and CLI summary group skips by cause and count HTTP failures by status.
-- [ ] **Opt-in sanitized service errors.** Add `--report-service-errors` to retain the OData error code and a truncated first line of the message with tokens and header values redacted. Keep the option off by default.
-- [ ] **Unresolved relationship causes.** When an inferred relationship is unavailable because its source set failed or was excluded, record the set and any HTTP status in `unresolved_relationships`.
-- [ ] **Timing.** Report total and per-set durations, separating configured pacing delays from service response time.
+- [x] **Opt-in sanitized service errors.** Use `--report-service-errors` to report the OData error code and a bounded first message line with credentials and common data literals redacted. The option defaults to off.
+- [x] **Unresolved relationship causes.** The report identifies the source set, exclusion or failure, and HTTP status when available.
+- [x] **Timing.** Reports separate pacing, retry waits, and HTTP response time for the run and each attempted set.
 
 ### Progress and interruption
 
