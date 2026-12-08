@@ -1,5 +1,35 @@
 # Open work
 
+## Population backlog
+
+### Reading entity sets
+
+- [ ] **Client-driven paging.** Add `--page-size N` to read each set with `$top=N`, `$skip`, and an `$orderby` on its key until a short page arrives. Support repeatable per-set overrides with `--page-size-for REGEX=N`. Follow server-driven next links when they appear and use only one paging strategy per set. Stop if a repeated page shows the service is ignoring `$skip`.
+- [ ] **Fallback to client-driven paging.** Add `--on-server-error retry-paged` to retry a set once with a small page size after an unpaged HTTP 500. Record which sets needed the fallback.
+- [ ] **Probe mode.** Add `odatasql populate --probe` to request one row with `$top=1` from each selected set, count the probes against the request budget, and report HTTP statuses without writing a database.
+- [ ] **Per-set query options.** Accept a JSON file that maps set names to `$filter`, `$select`, and `$orderby` options. Reject row-shape changes such as `$expand` and `$apply`.
+
+### Reporting
+
+- [ ] **Constraint failures without values.** Record the table, columns, constraint kind, and page and row position. Cover NOT NULL, CHECK, UNIQUE, FOREIGN KEY, and length constraints. Keep row and key values out of diagnostics. Add `--on-row-error {skip-set,skip-row}` and count skipped rows by constraint.
+- [ ] **Skipped sets by cause.** Group skipped sets in the report and CLI summary by exclusion, HTTP status, invalid data, and constraint failure. Count HTTP failures by status.
+- [ ] **Opt-in sanitized service errors.** Add `--report-service-errors` to retain the OData error code and a truncated first line of the message with tokens and header values redacted. Keep the option off by default.
+- [ ] **Unresolved relationship causes.** When an inferred relationship is unavailable because its source set failed or was excluded, record the set and any HTTP status in `unresolved_relationships`.
+- [ ] **Timing.** Report total and per-set durations, separating configured pacing delays from service response time.
+
+### Progress and interruption
+
+- [ ] **Python progress callback.** Add `populate(progress=callable)` events for phase and set starts, pages read with row counts, sets loaded or skipped with causes, retry waits, and the start of integrity checks.
+- [ ] **CLI progress.** Show the order of work and an estimate before reading. On a terminal, update one line with phase, set number, page, elapsed time, estimated time left, and request count. When redirected to a file, print periodic progress. Give failures and waits their own lines.
+- [ ] **Resume.** Add `--resume` to retain the staging database and completed-set checkpoint after interruption, HTTP 401, or budget exhaustion. Read only unfinished sets when the metadata hash and set-selection options match. Reject a mismatched checkpoint.
+
+### Tests
+
+- [ ] **Simulated service.** Cover a set that works only with paging, a service that ignores `$skip`, a required `$filter`, mixed HTTP 403, 404, and 500 failures, and one row violating each constraint kind.
+- [ ] **Report contents.** Verify constraint and service-error reports omit row values, tokens, and header values.
+- [ ] **Resume.** Interrupt at a set boundary and mid-set, then verify the resumed database matches a full run.
+- [ ] **Progress events.** Verify event order and CLI output on a terminal and when redirected to a file.
+
 ## Public service compatibility
 
 The [example index](examples/README.md) identifies live and offline models. OData Demo v2 now captures and compiles with its May 2007 EDM namespace. OData Demo v3 compiles with its declared variable SRIDs. The v4 endpoint uses the v3 spelling and retains a diagnostic. Keep the Northwind v4 floating-point key and the original TripPin navigation-binding cast diagnostics visible when testing compatibility decisions. Keep online probes outside the offline pytest suite.
