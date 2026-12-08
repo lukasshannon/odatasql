@@ -6,10 +6,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -34,6 +36,13 @@ from odatasql.http import (
     join_service_url,
     preserve_request_settings,
     read_request_options,
+)
+from odatasql.sqlite.population_constraints import (
+    ForeignKeyPositions,
+    PopulationRowError,
+    row_issue,
+    skipped_set_summary,
+    sqlite_issue,
 )
 from odatasql.sqlite.population_output import publish_population, repair_references
 from odatasql.sqlite.recipe import compile_recipe
@@ -159,7 +168,23 @@ def page_rows(
     order_by: Sequence[str] = (),
     row_identity: Callable[[dict], tuple] | None = None,
 ) -> Iterator[dict]:
-    """Read ordered offset pages or follow opaque continuations on the same route."""
+    """Read records using offset paging or opaque server continuations."""
+    for _, _, row in positioned_rows(
+        session, url, limit, page_size=page_size, order_by=order_by, row_identity=row_identity
+    ):
+        yield row
+
+
+def positioned_rows(
+    session: requests.Session | PopulationHTTP,
+    url: str,
+    limit: int,
+    *,
+    page_size: int | None = None,
+    order_by: Sequence[str] = (),
+    row_identity: Callable[[dict], tuple] | None = None,
+) -> Iterator[tuple[int, int, dict]]:
+    """Retain the one-based page and row positions without exposing an entity's key."""
     if page_size is not None and (type(page_size) is not int or page_size < 1 or not order_by):
         raise ValueError("Offset paging requires a positive page size and an entity key.")
     base = url
@@ -227,7 +252,8 @@ def page_rows(
             if keys and keys == previous:
                 raise ValueError("The service repeated an offset page and may have ignored $skip.")
             previous = keys
-        yield from rows
+        for row_number, row in enumerate(rows, start=1):
+            yield index + 1, row_number, row
         if links:
             url = join_service_url(url, page[links[0]])
             page_size = None
@@ -364,7 +390,7 @@ class CollectionPaging:
         entity: dict,
         *,
         legacy: bool,
-    ) -> Iterator[dict]:
+    ) -> Iterator[tuple[int, int, dict]]:
         """Start a set read and retry once with a size of 100 after an initial HTTP 500."""
         size = next(
             (value for pattern, value in reversed(self.overrides) if pattern.search(name)),
@@ -374,17 +400,20 @@ class CollectionPaging:
             url = query_url(url, query)
 
         def row_key(row: dict) -> tuple:
-            return identity(entity, row, legacy=legacy)
+            try:
+                return (True, *identity(entity, row, legacy=legacy))
+            except (ValueError, TypeError, KeyError, OverflowError):
+                return (False, *(repr(row.get(name)) for name in entity["key"]))
 
         try:
-            yield from page_rows(
+            yield from positioned_rows(
                 session, url, limit, page_size=size, order_by=entity["key"], row_identity=row_key
             )
         except InitialUnpagedFailure:
             if not self.retry:
                 raise
             self.fallback_sets.add(name)
-            yield from page_rows(
+            yield from positioned_rows(
                 session, url, limit, page_size=100, order_by=entity["key"], row_identity=row_key
             )
 
@@ -516,7 +545,12 @@ def expanded_keys(
     source = plan.dependent if plan.source_role == "dependent" else plan.principal
     seen: set[tuple] = set()
     source_rows = (
-        paging.rows(session, url, limit, plan.source_route, source, legacy=legacy)
+        (
+            row
+            for _, _, row in paging.rows(
+                session, url, limit, plan.source_route, source, legacy=legacy
+            )
+        )
         if paging
         else page_rows(session, url, limit)
     )
@@ -593,19 +627,35 @@ def resolve_keys(
 def report_failure(exc: Exception) -> dict:
     """Produce an actionable error category without retaining untrusted messages."""
     if isinstance(exc, RequestFailure) and exc.status is not None:
-        return {"reason": "HTTP request failed", "http_status": exc.status}
+        return {"reason": "HTTP request failed", "category": "http", "http_status": exc.status}
+    if isinstance(exc, RequestFailure):
+        return {"reason": "HTTP transport failed", "category": "http"}
+    if isinstance(exc, PopulationRowError):
+        category = "invalid_data" if exc.detail["constraint"] == "invalid_data" else "constraint"
+        return {"reason": "Row rejected", "category": category}
     if isinstance(exc, sqlite3.IntegrityError):
-        return {"reason": "SQLite row constraint failed"}
+        return {"reason": "SQLite row constraint failed", "category": "constraint"}
     if isinstance(exc, (ValueError, TypeError, KeyError)):
-        return {"reason": "Invalid or inconsistent service data", "error_type": type(exc).__name__}
-    return {"reason": type(exc).__name__}
+        return {
+            "reason": "Invalid or inconsistent service data",
+            "category": "invalid_data",
+            "error_type": type(exc).__name__,
+        }
+    return {"reason": type(exc).__name__, "category": "other"}
 
 
 def insert_record(
     db: sqlite3.Connection, entity: dict, row: dict, references: dict[str, object], *, legacy: bool
 ) -> None:
     """Write scalar values and inferred foreign keys in one row insertion."""
-    columns, values = [], []
+    write_record(db, entity["table"], encoded_record(entity, row, references, legacy=legacy))
+
+
+def encoded_record(
+    entity: dict, row: dict, references: dict[str, object], *, legacy: bool
+) -> dict[str, object]:
+    """Prepare the SQLite bindings for a record without publishing their values."""
+    values = {}
     for name, field in entity["properties"].items():
         column = field["column"]
         if name in row:
@@ -616,12 +666,16 @@ def insert_record(
             value = references[column]
         else:
             raise ValueError(f"The service omitted structural property {name}.")
-        columns.append(q(column))
-        values.append(value)
+        values[column] = value
+    return values
+
+
+def write_record(db: sqlite3.Connection, table: str, values: dict[str, object]) -> None:
+    """Insert one record with bound values."""
     db.execute(
-        f"INSERT INTO {q(entity['table'])} ({', '.join(columns)}) "
+        f"INSERT INTO {q(table)} ({', '.join(map(q, values))}) "
         f"VALUES ({', '.join('?' for _ in values)})",
-        values,
+        tuple(values.values()),
     )
 
 
@@ -638,6 +692,10 @@ def load_set(
     expected: set[tuple] | None,
     generated: set[str],
     paging: CollectionPaging,
+    positions: ForeignKeyPositions,
+    row_errors: list[dict],
+    skipped_rows: Counter[str],
+    on_row_error: str,
 ) -> int:
     """Load a set atomically inside the outer transaction."""
     db.execute("SAVEPOINT population_set")
@@ -645,13 +703,33 @@ def load_set(
         count = 0
         empty = dict.fromkeys(generated)
         seen = set()
-        url = base + quote(name, safe="")
-        for row in paging.rows(http, url, page_limit, name, entity, legacy=legacy):
-            key = identity(entity, row, legacy=legacy)
-            seen.add(key)
-            inferred = {**empty, **references.get(key, {})}
-            insert_record(db, entity, row, inferred, legacy=legacy)
-            count += 1
+        url, table = base + quote(name, safe=""), entity["table"]
+        for page, index, row in paging.rows(http, url, page_limit, name, entity, legacy=legacy):
+            values: dict[str, object] = {}
+            try:
+                key = identity(entity, row, legacy=legacy)
+                seen.add(key)
+                inferred = {**empty, **references.get(key, {})}
+                values = encoded_record(entity, row, inferred, legacy=legacy)
+                write_record(db, table, values)
+            except sqlite3.IntegrityError as exc:
+                kind, columns = sqlite_issue(exc, table, values)
+            except (ValueError, KeyError, TypeError, OverflowError):
+                columns = [
+                    entity["properties"][field]["column"]
+                    for field in entity["key"]
+                    if field in row and row[field] is None
+                ]
+                kind = "not_null" if columns else "invalid_data"
+            else:
+                positions.record(table, key, page, index)
+                count += 1
+                continue
+            detail = row_issue(table, page, index, kind, columns)
+            row_errors.append(detail)
+            if on_row_error == "skip-set":
+                raise PopulationRowError(detail) from None
+            skipped_rows[kind] += 1
         if expected is not None and seen != expected:
             raise ValueError("Expanded and unexpanded queries disagree on root records.")
         if references.keys() - seen:
@@ -662,6 +740,80 @@ def load_set(
     finally:
         db.execute("RELEASE population_set")
     return count
+
+
+def finish_foreign_keys(
+    db: sqlite3.Connection,
+    positions: ForeignKeyPositions,
+    loaded: list[dict],
+    skipped: list[dict],
+    row_errors: list[dict],
+    skipped_rows: Counter[str],
+    *,
+    on_row_error: str,
+    on_error: str,
+    repair: bool,
+) -> dict:
+    """Apply row policy to deferred violations without assuming a load order."""
+    if repair:
+        for violation in positions.violations():
+            row_errors.extend({**item, "action": "repair"} for item in violation.issues)
+        return repair_references(db)
+    before: int | None = None
+
+    def count_loaded_rows() -> int:
+        return sum(
+            db.execute(f"SELECT count(*) FROM main.{q(item['table'])}").fetchone()[0]
+            for item in loaded
+        )
+
+    while violations := positions.violations():
+        issues = [item for violation in violations for item in violation.issues]
+        row_errors.extend(issues)
+        names = {item["table"]: item["name"] for item in loaded}
+        tables = {issue["table"] for issue in issues}
+        if not tables <= names.keys():
+            raise PopulationRowError(issues[0])
+        if on_row_error == "skip-row":
+            if before is None:
+                before = count_loaded_rows()
+            try:
+                removed = sum(
+                    db.execute(
+                        f"DELETE FROM main.{q(violation.table)} AS child WHERE {violation.predicate}"
+                    ).rowcount
+                    for violation in violations
+                )
+            except sqlite3.IntegrityError:
+                raise PopulationRowError(issues[0]) from None
+            if not removed:
+                raise PopulationRowError(issues[0])
+            continue
+        if on_error == "abort":
+            raise PopulationRowError(issues[0])
+        for table in sorted(tables):
+            try:
+                db.execute(f"DELETE FROM main.{q(table)}")
+            except sqlite3.IntegrityError:
+                raise PopulationRowError(issues[0]) from None
+            skipped.append(
+                {
+                    "name": names[table],
+                    "reason": "SQLite row constraint failed",
+                    "category": "constraint",
+                }
+            )
+        loaded[:] = [item for item in loaded if item["table"] not in tables]
+    if before is not None:
+        skipped_rows["foreign_key"] += before - count_loaded_rows()
+    return {}
+
+
+def save_failed_row_report(staging: Path, out: Path, report: dict) -> None:
+    """Publish failed-run diagnostics separately from any existing snapshot report."""
+    temporary = staging / "failed.report.json"
+    temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, out.with_name(out.name + ".failed.report.json"))
 
 
 def population_source(capture: Path, service_url: str | None) -> tuple[str, dict]:
@@ -811,6 +963,7 @@ def populate(
     delay: float = 0,
     max_requests: int | None = None,
     on_error: str = "abort",
+    on_row_error: str = "skip-set",
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     repair_missing_references: bool = False,
@@ -836,7 +989,10 @@ def populate(
         inputs = [capture, capture.with_name("relationships.json")]
     destinations = [
         out,
-        *(out.with_name(out.name + suffix) for suffix in (".previous", ".report.json", ".lock")),
+        *(
+            out.with_name(out.name + suffix)
+            for suffix in (".previous", ".report.json", ".failed.report.json", ".lock")
+        ),
     ]
     if {file.resolve() for file in destinations} & {file.resolve() for file in inputs}:
         raise ValueError("The database path would replace a population input.")
@@ -844,6 +1000,8 @@ def populate(
         raise ValueError("The page limit must be positive.")
     if on_error not in ("abort", "skip"):
         raise ValueError("The population error mode must be abort or skip.")
+    if on_row_error not in ("skip-set", "skip-row"):
+        raise ValueError("The row error mode must be skip-set or skip-row.")
     queries = query_options_for_sets({} if query_options is None else query_options)
     paging = CollectionPaging(page_size, page_size_for, on_server_error, queries)
     if token and request_options is not None:
@@ -861,9 +1019,13 @@ def populate(
     out.parent.mkdir(parents=True, exist_ok=True)
     unresolved: list[dict] = []
     loaded: list[dict] = []
+    row_errors: list[dict] = []
+    skipped_rows: Counter[str] = Counter()
     report: dict = {
         "started_at": started,
         "service_url": options.redact(uri.removesuffix("$metadata")),
+        "row_errors": row_errors,
+        "skipped_rows_by_constraint": skipped_rows,
     }
     with tempfile.TemporaryDirectory(dir=out.parent) as work:
         staging = Path(work)
@@ -889,6 +1051,21 @@ def populate(
             db.executescript((staging / "recipe/schema.sql").read_text(encoding="utf8"))
             for setting, value in recipe["required_pragmas"].items():
                 db.execute(f"PRAGMA {setting} = {value}")
+            positions = ForeignKeyPositions(db, sets)
+
+            def failed_row_report() -> None:
+                save_failed_row_report(
+                    staging,
+                    out,
+                    {
+                        **report,
+                        "status": "failed",
+                        "request_count": http.requests,
+                        "skipped_sets": skipped,
+                        "skipped_set_summary": skipped_set_summary(skipped),
+                    },
+                )
+
             with db:
                 db.execute("BEGIN")
                 db.execute("PRAGMA defer_foreign_keys = ON")
@@ -919,6 +1096,10 @@ def populate(
                             expected=observed.get(table),
                             generated=generated.get(table, set()),
                             paging=paging,
+                            positions=positions,
+                            row_errors=row_errors,
+                            skipped_rows=skipped_rows,
+                            on_row_error=on_row_error,
                         )
                     except (RequestFailure, sqlite3.Error, ValueError, TypeError) as exc:
                         if (
@@ -926,11 +1107,27 @@ def populate(
                             or isinstance(exc, RequestBudgetExceeded)
                             or (isinstance(exc, RequestFailure) and exc.status == 401)
                         ):
+                            if row_errors:
+                                failed_row_report()
                             raise
                         skipped.append({"name": name, **report_failure(exc)})
                         continue
                     loaded.append({"name": name, "table": table, "rows": count})
-                repairs = repair_references(db) if repair_missing_references else {}
+                try:
+                    repairs = finish_foreign_keys(
+                        db,
+                        positions,
+                        loaded,
+                        skipped,
+                        row_errors,
+                        skipped_rows,
+                        on_row_error=on_row_error,
+                        on_error=on_error,
+                        repair=repair_missing_references,
+                    )
+                except PopulationRowError:
+                    failed_row_report()
+                    raise
                 if db.execute("PRAGMA foreign_key_check").fetchone():
                     raise ValueError("The service rows violate the generated foreign keys.")
                 if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
@@ -942,6 +1139,7 @@ def populate(
             report.update(
                 loaded_sets=loaded,
                 skipped_sets=skipped,
+                skipped_set_summary=skipped_set_summary(skipped),
                 repairs=repairs,
                 unresolved_relationships=unresolved,
                 request_count=http.requests,
@@ -993,6 +1191,12 @@ def add_population_arguments(parser: argparse.ArgumentParser, *, allow_probe: bo
     parser.add_argument("--delay", type=float, default=0)
     parser.add_argument("--max-requests", type=int)
     parser.add_argument("--on-error", choices=("abort", "skip"), default="abort")
+    parser.add_argument(
+        "--on-row-error",
+        choices=("skip-set", "skip-row"),
+        default="skip-set",
+        help="roll back the set or retain its other valid rows",
+    )
     parser.add_argument("--include", action="append", default=[], metavar="REGEX")
     parser.add_argument("--exclude", action="append", default=[], metavar="REGEX")
     parser.add_argument("--repair-references", action="store_true")
@@ -1021,6 +1225,7 @@ def run_population(
             delay=args.delay,
             max_requests=args.max_requests,
             on_error=args.on_error,
+            on_row_error=args.on_row_error,
             include=args.include,
             exclude=args.exclude,
             repair_missing_references=args.repair_references,
@@ -1034,6 +1239,10 @@ def run_population(
     report_path = args.out.with_name(args.out.name + ".report.json")
     report = json.loads(report_path.read_bytes())
     print(f"Rows loaded: {rows}\nDatabase: {args.out}\nReport: {report_path}")
+    for cause, count in sorted(report["skipped_set_summary"]["by_cause"].items()):
+        print(f"Skipped sets ({cause.replace('_', ' ')}): {count}")
+    for status, count in sorted(report["skipped_set_summary"]["by_http_status"].items()):
+        print(f"Skipped sets (HTTP {status}): {count}")
     for table, changes in report["repairs"].items():
         print(
             f"{table}: {changes['cleared']} references cleared, {changes['dropped']} rows dropped"

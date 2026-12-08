@@ -55,7 +55,11 @@ The file can set `$filter`, `$select`, and `$orderby`. Keep every mapped structu
 
 `--on-error abort` is the default. Use `--on-error skip` to roll back a failing entity set while retaining other sets. This also lets a failed inferred navigation expansion leave missing nullable foreign keys empty while loading the entity set without expansion. Rows that require unavailable inferred values can cause their set to be skipped. `--include REGEX` and `--exclude REGEX` match set names. Repeat either flag to match more patterns. Exclusion wins.
 
-By default, dangling references prevent publication. With `--repair-references`, the loader clears an orphaned relationship only when all of its columns are nullable and outside the primary key. Otherwise it drops the affected rows. It repeats the process as needed, then runs SQLite foreign-key and integrity checks. The sibling `DATABASE.report.json` records loaded counts, skips, unresolved inferred relationships, per-table repairs, request count, and start time. Review it before using a partial snapshot.
+By default, `--on-row-error skip-set` rolls back a set with an invalid row. The `--on-error` policy then determines whether to abort the run or continue with other sets. Use `--on-row-error skip-row` to retain the other valid rows. The loader checks foreign keys after all sets have been read, so a principal can arrive after its dependent. With `skip-row`, the loader removes unresolved dependent rows and checks again for references to rows it removed.
+
+With `--repair-references`, the loader first applies the requested repair to deferred foreign-key violations. It clears a relationship when all of its columns are nullable and outside the primary key. Otherwise it drops the affected rows. The loader repeats the process as needed, then verifies SQLite foreign keys and integrity before publication.
+
+The sibling `DATABASE.report.json` includes `row_errors` with constraint kinds, table and column names where SQLite identifies them, and one-based page and row positions. It includes `skipped_rows_by_constraint` and `skipped_set_summary` with counts by cause and HTTP status. Reports omit row and key values. An aborted load with row errors writes `DATABASE.failed.report.json` separately. Review the report before using a partial snapshot.
 
 Use `--replace` to publish a completed snapshot over an existing database while keeping the prior database at `DATABASE.previous`. Close the database first. A failed load leaves the existing database in place.
 

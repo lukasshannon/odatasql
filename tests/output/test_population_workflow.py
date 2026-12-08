@@ -491,6 +491,242 @@ def test_probe_retry_counts_toward_the_request_budget(wire: Callable, tmp_path: 
     assert calls[2:] == ["/Parents?%24top=1"] * 2 and waits[2:] == [1, 3]
 
 
+def test_skip_row_reports_constraint_columns_and_positions_without_values(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    metadata = METADATA.replace(
+        '<Property Name="ParentId" Type="Edm.Int32"/>',
+        '<Property Name="ParentId" Type="Edm.Int32"/>'
+        '<Property Name="Label" Type="Edm.String" Nullable="false" MaxLength="5"/>'
+        '<Property Name="Ascii" Type="Edm.String" Unicode="false"/>',
+    )
+    routes = {
+        "/Parents": [ok({"Id": 981100})],
+        "/Children": [
+            ok(
+                {"Id": 981101, "ParentId": 981100, "Label": "good", "Ascii": None},
+                {"Id": 981101, "ParentId": 981100, "Label": "dupe", "Ascii": None},
+                {"Id": 981102, "ParentId": None, "Label": None, "Ascii": None},
+                link="?page=2",
+            )
+        ],
+        "/Children?page=2": [
+            ok(
+                {"Id": 981103, "ParentId": None, "Label": "do-not-repeat-length", "Ascii": None},
+                {"Id": 981104, "ParentId": None, "Label": "bad", "Ascii": "privaté-check"},
+                {"Id": 981105, "ParentId": 981199, "Label": "lost", "Ascii": None},
+                {"Id": 981106, "ParentId": 981100, "Label": "keep", "Ascii": "ok"},
+            )
+        ],
+    }
+    wire(metadata, routes)
+    database = tmp_path / "rows.sqlite"
+    capture = snapshot(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(
+        [
+            "populate",
+            str(capture),
+            "--out",
+            str(database),
+            "--token-stdin",
+            "--header",
+            f"X-Tenant:{TENANT}",
+            "--on-row-error",
+            "skip-row",
+        ]
+    )
+    body = database.with_suffix(".sqlite.report.json").read_text(encoding="utf-8")
+    report = json.loads(body)
+    assert report["skipped_rows_by_constraint"] == {
+        "unique": 1,
+        "not_null": 1,
+        "length": 1,
+        "check": 1,
+        "foreign_key": 1,
+    }
+    assert [
+        (r["table"], r["page"], r["row"], r["constraint"], r["columns"])
+        for r in report["row_errors"]
+    ] == [
+        ("Child", 1, 2, "unique", ["Id"]),
+        ("Child", 1, 3, "not_null", ["Label"]),
+        ("Child", 2, 1, "length", ["Label"]),
+        ("Child", 2, 2, "check", ["Ascii"]),
+        ("Child", 2, 3, "foreign_key", ["ParentId"]),
+    ]
+    captured = capsys.readouterr()
+    public = body + captured.out + captured.err + caplog.text
+    for secret in (
+        TOKEN,
+        TENANT,
+        "98110",
+        "981199",
+        "do-not-repeat-length",
+        "privaté-check",
+        "dupe",
+    ):
+        assert secret not in public
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT Id FROM Child ORDER BY Id").fetchall() == [(981101,), (981106,)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("kind", ["not_null", "foreign_key"])
+def test_aborted_constraint_writes_separate_report(
+    wire: Callable, tmp_path: Path, kind: str
+) -> None:
+    offending = (
+        {"Id": None, "ParentId": None}
+        if kind == "not_null"
+        else {
+            "Id": 981210,
+            "ParentId": 981211,
+        }
+    )
+    wire(METADATA, {"/Parents": [ok({"Id": 981200})], "/Children": [ok(offending)]})
+    db = tmp_path / "existing.db"
+    report = db.with_suffix(".db.report.json")
+    db.write_bytes(b"previous snapshot")
+    report.write_bytes(b"previous report")
+    with pytest.raises(ValueError, match="page 1, row 1") as error:
+        populate(snapshot(tmp_path), db, request_options=options(), replace=True)
+    assert db.read_bytes() == b"previous snapshot" and report.read_bytes() == b"previous report"
+    failed = db.with_suffix(".db.failed.report.json").read_text(encoding="utf-8")
+    assert "98121" not in failed + str(error.value)
+    data = json.loads(failed)
+    assert data["status"] == "failed"
+    assert data["row_errors"][0]["constraint"] == kind
+
+
+def test_cli_groups_skipped_sets_by_cause_and_http_status(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    names = ("Closed", "Denied", "Gone", "Fault", "Malformed", "Duplicate")
+    metadata = METADATA.replace(
+        "</EntityContainer>",
+        "".join(f'<EntitySet Name="{name}" EntityType="Demo.{name}"/>' for name in names)
+        + "</EntityContainer>",
+    ).replace(
+        "<EntityContainer",
+        "".join(
+            f'<EntityType Name="{name}"><Key><PropertyRef Name="Id"/></Key>'
+            '<Property Name="Id" Type="Edm.Int32" Nullable="false"/></EntityType>'
+            for name in names
+        )
+        + "<EntityContainer",
+    )
+    wire(
+        metadata,
+        {
+            "/Parents": [ok({"Id": 1})],
+            "/Children": [ok({"Id": 2, "ParentId": 1})],
+            "/Denied": [(403, {}, {})],
+            "/Gone": [(404, {}, {})],
+            "/Fault": [(500, {}, {})],
+            "/Malformed": [(200, {"value": ["private-payload"]}, {})],
+            "/Duplicate": [ok({"Id": 981301}, {"Id": 981301})],
+        },
+    )
+    db = tmp_path / "rows.sqlite"
+    capture = snapshot(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(
+        [
+            "populate",
+            str(capture),
+            "--out",
+            str(db),
+            "--token-stdin",
+            "--header",
+            f"X-Tenant:{TENANT}",
+            "--exclude",
+            "Closed",
+            "--on-error",
+            "skip",
+            "--on-row-error",
+            "skip-set",
+        ]
+    )
+    raw = db.with_suffix(".sqlite.report.json").read_text(encoding="utf-8")
+    assert json.loads(raw)["skipped_set_summary"] == {
+        "by_cause": {"excluded": 1, "http": 3, "invalid_data": 1, "constraint": 1},
+        "by_http_status": {"403": 1, "404": 1, "500": 1},
+    }
+    output = capsys.readouterr().out
+    assert "Skipped sets (HTTP 500): 1" in output
+    assert "Skipped sets (constraint): 1" in output
+    assert "981301" not in raw + output and "private-payload" not in raw + output
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT Id FROM Duplicate").fetchall() == []
+
+
+@pytest.mark.parametrize(("policy", "remaining"), [("skip-row", [(30,)]), ("skip-set", [])])
+def test_deferred_composite_key_failure_preserves_forward_references_by_policy(
+    wire: Callable, tmp_path: Path, policy: str, remaining: list[tuple[int]]
+) -> None:
+    metadata = (
+        METADATA.replace(
+            '<EntityType Name="Parent"><Key><PropertyRef Name="Id"/></Key>',
+            '<EntityType Name="Parent"><Key><PropertyRef Name="Id"/>'
+            '<PropertyRef Name="Region"/></Key>'
+            '<Property Name="Region" Type="Edm.Int32" Nullable="false"/>',
+        )
+        .replace(
+            '<Property Name="ParentId" Type="Edm.Int32"/>',
+            '<Property Name="ParentId" Type="Edm.Int32"/>'
+            '<Property Name="ParentRegion" Type="Edm.Int32"/>',
+        )
+        .replace(
+            '<ReferentialConstraint Property="ParentId" ReferencedProperty="Id"/>',
+            '<ReferentialConstraint Property="ParentId" ReferencedProperty="Id"/>'
+            '<ReferentialConstraint Property="ParentRegion" ReferencedProperty="Region"/>',
+        )
+        .replace(
+            '<EntitySet Name="Parents" EntityType="Demo.Parent"/>\n'
+            '<EntitySet Name="Children" EntityType="Demo.Child"/>',
+            '<EntitySet Name="Children" EntityType="Demo.Child"/>'
+            '<EntitySet Name="Parents" EntityType="Demo.Parent"/>',
+        )
+    )
+    calls, _ = wire(
+        metadata,
+        {
+            "/Children": [
+                ok(
+                    {"Id": 30, "ParentId": 3, "ParentRegion": 1},
+                    {"Id": 31, "ParentId": 3, "ParentRegion": 2},
+                )
+            ],
+            "/Parents": [ok({"Id": 3, "Region": 1})],
+        },
+    )
+    db = tmp_path / "rows.sqlite"
+    populate(
+        snapshot(tmp_path), db, request_options=options(), on_error="skip", on_row_error=policy
+    )
+    assert calls[2:] == ["/Children", "/Parents"]
+    report = json.loads(db.with_suffix(".sqlite.report.json").read_text(encoding="utf-8"))
+    (issue,) = report["row_errors"]
+    assert issue == {
+        "table": "Child",
+        "page": 1,
+        "row": 2,
+        "constraint": "foreign_key",
+        "columns": ["ParentId", "ParentRegion"],
+    }
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT Id FROM Child").fetchall() == remaining
+        assert not connection.execute("PRAGMA foreign_key_check").fetchall()
+
+
 def test_fetch_with_one_prompt_and_report(
     wire: Callable,
     tmp_path: Path,
