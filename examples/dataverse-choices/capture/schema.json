@@ -1,0 +1,93 @@
+{
+  "edmx_version": "4.0",
+  "schemas": [
+    {
+      "kind": "Schema",
+      "attributes": {
+        "Namespace": "Demo"
+      },
+      "namespace": "http://docs.oasis-open.org/odata/ns/edm",
+      "children": [
+        {
+          "kind": "EntityType",
+          "attributes": {
+            "Name": "apple"
+          },
+          "children": [
+            {
+              "kind": "Key",
+              "attributes": {},
+              "children": [
+                {
+                  "kind": "PropertyRef",
+                  "attributes": {
+                    "Name": "id"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "Property",
+              "attributes": {
+                "Name": "id",
+                "Type": "Edm.Int32",
+                "Nullable": "false"
+              }
+            },
+            {
+              "kind": "Property",
+              "attributes": {
+                "Name": "ripeness",
+                "Type": "Edm.Int32"
+              }
+            },
+            {
+              "kind": "Property",
+              "attributes": {
+                "Name": "color",
+                "Type": "Edm.Int32"
+              }
+            },
+            {
+              "kind": "Property",
+              "attributes": {
+                "Name": "uses",
+                "Type": "Edm.String"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "EntityContainer",
+          "attributes": {
+            "Name": "Api"
+          },
+          "children": [
+            {
+              "kind": "EntitySet",
+              "attributes": {
+                "Name": "apples",
+                "EntityType": "Demo.apple"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "entity_sets": [
+    {
+      "container": "Api",
+      "container_name": "Demo.Api",
+      "name": "apples",
+      "declaration": "Demo.Api/apples",
+      "origin": "Demo.Api/apples",
+      "type": "Demo.apple",
+      "entity_type": "Demo.apple",
+      "navigation": [],
+      "declared_navigation_bindings": {},
+      "root_collection": true
+    }
+  ],
+  "singletons": []
+}

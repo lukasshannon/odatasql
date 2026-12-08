@@ -1,0 +1,23 @@
+<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.01">
+  <edmx:DataServices>
+    <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Docs">
+      <ComplexType Name="Section">
+        <Property Name="Title" Type="Edm.String" Nullable="false"/>
+        <Property Name="Children" Type="Collection(Docs.Section)" Nullable="false">
+          <Annotation Term="Org.OData.Core.V1.Ordered"/>
+        </Property>
+      </ComplexType>
+      <EntityType Name="Outline">
+        <Key><PropertyRef Name="Code"/><PropertyRef Name="Locale"/></Key>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Locale" Type="Edm.String" Nullable="false"/>
+        <Property Name="Sections" Type="Collection(Docs.Section)" Nullable="false">
+          <Annotation Term="Org.OData.Core.V1.Ordered"/>
+        </Property>
+      </EntityType>
+      <EntityContainer Name="Library">
+        <EntitySet Name="Outlines" EntityType="Docs.Outline"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

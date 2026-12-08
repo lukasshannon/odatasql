@@ -1,0 +1,13 @@
+# Compile with external schema documents
+
+When v4 metadata refers to types in another document, pass each referenced URI and its local XML file with `--reference URI FILE`. Use `--metadata-uri` to identify the original entry document when resolving relative links.
+
+```sh
+python -m odatasql.sqlite catalog.xml --metadata-uri 'https://example.org/catalog/$metadata' \
+  --reference models/domain.xml inputs/domain.xml \
+  --reference 'https://example.org/shared/values.xml' inputs/values.xml --out build/catalog
+```
+
+The compiler reads the supplied files offline. It imports directly included schemas and follows the declarations their properties, base types, relationships, and containers depend on. Each document has its own aliases. A namespace used in the linked model must resolve to one source URI. Multiple documents can depend on that source. Reordering independent references preserves the generated SQL and mappings, while the input hashes still identify the exact source bytes. The mapping report records a SHA-256 hash for each supplied document and lists unavailable schema includes under `unresolved_includes`. The **Missing schema inputs** section in `schema.html` lists each unavailable namespace, its resolved URI, and the referring document. A required type from an unavailable document stops compilation and identifies the URI to supply. [OASIS CSDL XML §§4.1–4.3](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/odata-csdl-xml-v4.01.html#sec_Reference)
+
+Supply annotation documents with the same `--reference URI FILE` option. If a selected annotation uses a record type or base type from another file, supply that file under its resolved reference URI as well. The compiler uses those declarations to interpret the annotation. Only schemas selected for relational storage contribute entity tables. For out-of-line groups, `edmx:IncludeAnnotations` selects by term namespace and optional target namespace and qualifier. An imported type document can select annotations for the schemas it contributes. `included_annotations` lists selected terms and their sources. `unresolved_annotation_includes` identifies missing files whose annotations could affect the recipe. In `schema.html`, expand **Missing annotation inputs** to see each missing URI, the document that references it, and the selectors for the annotations. An imported `Core.AlternateKeys` declaration also appears under `alternate_keys` with its source and enforcement status. [OASIS CSDL included annotations](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_IncludedAnnotations)

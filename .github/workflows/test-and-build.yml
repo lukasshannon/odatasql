@@ -1,0 +1,109 @@
+name: Test and build
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        sqlite: [runner, "3.38.0"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install . pytest 'shapely>=2.1'
+      - name: Build the minimum supported SQLite library
+        if: matrix.sqlite == '3.38.0'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://www.sqlite.org/2022/sqlite-amalgamation-3380000.zip -o sqlite.zip
+          echo 'e055f6054e97747a135c89e36520c0a423249e8a91c5fc445163f4a6adb20df6  sqlite.zip' | sha256sum --check
+          unzip -q sqlite.zip
+          cc -O2 -fPIC -shared -DSQLITE_ENABLE_COLUMN_METADATA \
+            sqlite-amalgamation-3380000/sqlite3.c -o libsqlite3.so.0 -lm -ldl -lpthread
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+      - name: Run the full test suite
+        env:
+          EXPECTED_SQLITE: ${{ matrix.sqlite }}
+        run: |
+          python - <<'PY'
+          import os
+          import sqlite3
+
+          expected = os.environ["EXPECTED_SQLITE"]
+          print("Python sqlite3 runtime:", sqlite3.sqlite_version)
+          if expected != "runner" and sqlite3.sqlite_version != expected:
+              raise SystemExit(f"Expected SQLite {expected}")
+          PY
+          python -m pytest -q
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Build the source distribution and wheel
+        run: |
+          python -m pip install build
+          # Exercise local Git exclusions as well as the clean-checkout build.
+          echo '/odatasql/local_build_probe.py' >> .git/info/exclude
+          touch odatasql/local_build_probe.py
+          python -m build
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import tarfile
+          import zipfile
+
+          tracked = subprocess.check_output(["git", "ls-files", "odatasql"], text=True).splitlines()
+          expected = {name: Path(name).read_bytes() for name in tracked}
+          with zipfile.ZipFile(next(Path("dist").glob("*.whl"))) as wheel:
+              wheel_files = {name: wheel.read(name) for name in wheel.namelist() if name.startswith("odatasql/")}
+          with tarfile.open(next(Path("dist").glob("*.tar.gz"))) as source:
+              source_files = {}
+              for member in source:
+                  name = member.name.partition("/")[2]
+                  if member.isfile() and name.startswith("odatasql/"):
+                      source_files[name] = source.extractfile(member).read()
+          for artifact, files in [("wheel", wheel_files), ("source archive", source_files)]:
+              missing = sorted(expected.keys() - files.keys())
+              extra = sorted(files.keys() - expected.keys())
+              changed = sorted(name for name in expected.keys() & files.keys() if files[name] != expected[name])
+              if missing or extra or changed:
+                  raise SystemExit(f"{artifact}: missing {missing}, extra {extra}, changed {changed}")
+          PY
+      - name: Install and exercise the wheel outside the source tree
+        run: |
+          python -m pip install dist/*.whl pytest
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/.github/scripts/check_installed_capture.py" "$GITHUB_WORKSPACE/examples/catalog-v4"
+          for catalog in catalog-v3 catalog-v4; do
+            example="$GITHUB_WORKSPACE/examples/$catalog"
+            odatasql compile "$example/metadata.edmx" --out "$catalog"
+            diff -ru "$example/recipe" "$catalog"
+          done
+          python -I -m pytest -q --import-mode=importlib \
+            "$GITHUB_WORKSPACE/tests/capture/test_dataverse.py" \
+            "$GITHUB_WORKSPACE/tests/output/test_html_view.py" \
+            "$GITHUB_WORKSPACE/tests/output/test_schema_diagram.py" \
+            "$GITHUB_WORKSPACE/tests/relationships/test_nonkey_constraints.py" \
+            "$GITHUB_WORKSPACE/tests/types/test_decimal_identity.py"
+      - name: Upload package distributions
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: odatasql-${{ github.sha }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error

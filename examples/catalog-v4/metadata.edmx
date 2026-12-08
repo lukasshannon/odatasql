@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:Reference Uri="https://metadata.invalid/core.xml">
+    <edmx:Include Namespace="Org.OData.Core.V1" Alias="Core" />
+  </edmx:Reference>
+  <edmx:DataServices>
+    <e:Schema Namespace="Example" Alias="E" xmlns:e="http://docs.oasis-open.org/odata/ns/edm">
+      <e:EntityType Name="Record" Abstract="true">
+        <e:Key><e:PropertyRef Name="Id" /></e:Key>
+        <e:Property Name="Id" Type="Edm.String" Nullable="false" MaxLength="40" />
+      </e:EntityType>
+      <e:EntityType Name="Item" BaseType="E.Record" OpenType="true">
+        <e:Annotation Term="Core.Description" String="A catalog item." />
+        <e:Property Name="Amount" Type="Edm.Decimal" Precision="12" Scale="3" />
+        <e:Property Name="State" Type="E.State" Nullable="false" DefaultValue="Open" />
+        <e:Property Name="Details" Type="E.Details" />
+        <e:Property Name="Tags" Type="Collection(Edm.String)" Nullable="false" />
+        <e:NavigationProperty Name="Purchases" Type="Collection(E.Purchase)" Partner="Item" />
+      </e:EntityType>
+      <e:EntityType Name="Purchase">
+        <e:Key><e:PropertyRef Name="Id" /></e:Key>
+        <e:Property Name="Id" Type="Edm.Int32" Nullable="false" />
+        <e:Property Name="ItemId" Type="Edm.String" Nullable="false" />
+        <e:NavigationProperty Name="Item" Type="E.Item" Partner="Purchases" Nullable="false">
+          <e:ReferentialConstraint Property="ItemId" ReferencedProperty="Id" />
+        </e:NavigationProperty>
+      </e:EntityType>
+      <e:ComplexType Name="Details"><e:Property Name="Label" Type="Edm.String" DefaultValue="Standard" /></e:ComplexType>
+      <e:EnumType Name="State"><e:Member Name="Open" Value="1" /><e:Member Name="Closed" Value="2" /></e:EnumType>
+      <e:EntityContainer Name="Service">
+        <e:EntitySet Name="Items" EntityType="E.Item" />
+        <e:EntitySet Name="Purchases" EntityType="E.Purchase" />
+        <e:Singleton Name="CurrentPurchase" Type="E.Purchase" />
+      </e:EntityContainer>
+    </e:Schema>
+    <Schema Namespace="Other" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="Comment">
+        <Key><PropertyRef Name="Id" /></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false" />
+        <NavigationProperty Name="Purchase" Type="E.Purchase" />
+      </EntityType>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

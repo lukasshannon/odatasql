@@ -1,0 +1,221 @@
+{
+  "entities": {
+    "Example.Item": {
+      "table": "Item",
+      "base_type": null,
+      "key": [
+        "Id"
+      ],
+      "properties": {
+        "Id": {
+          "column": "Id",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.Int32",
+            "Nullable": "false"
+          },
+          "required": true,
+          "notes": []
+        }
+      },
+      "write_tables": [
+        "Item"
+      ],
+      "property_targets": {
+        "Id": [
+          {
+            "object": "Item",
+            "column": "Id"
+          }
+        ],
+        "Purchases": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          },
+          {
+            "object": "Item",
+            "column": "Id"
+          }
+        ]
+      }
+    },
+    "Example.Purchase": {
+      "table": "Purchase",
+      "base_type": null,
+      "key": [
+        "Id"
+      ],
+      "properties": {
+        "Id": {
+          "column": "Id",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.Int32",
+            "Nullable": "false"
+          },
+          "required": true,
+          "notes": []
+        },
+        "ItemId": {
+          "column": "ItemId",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "ItemId",
+            "Type": "Edm.Int32"
+          },
+          "required": true,
+          "notes": []
+        },
+        "Example.Archive_Id": {
+          "column": "Example.Archive_Id",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.Int32"
+          },
+          "required": true,
+          "notes": []
+        }
+      },
+      "write_tables": [
+        "Purchase"
+      ],
+      "property_targets": {
+        "Id": [
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ],
+        "ItemId": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "Item": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          },
+          {
+            "object": "Item",
+            "column": "Id"
+          }
+        ]
+      }
+    }
+  },
+  "relationships": [
+    {
+      "id": "Example.ItemPurchases",
+      "principal": "Example.Item",
+      "dependent": "Example.Purchase",
+      "mapping": "declared",
+      "multiplicities": [
+        "1",
+        "*"
+      ],
+      "navigation_sources": {
+        "Example.Item.Purchases": "principal",
+        "Example.Purchase.Item": "dependent"
+      },
+      "sql_columns": [
+        [
+          "ItemId",
+          "Id"
+        ]
+      ],
+      "columns": [
+        [
+          "ItemId",
+          "Id"
+        ]
+      ]
+    },
+    {
+      "id": "Example.Archive",
+      "principal": "Example.Purchase",
+      "dependent": "Example.Purchase",
+      "mapping": "inferred",
+      "multiplicities": [
+        "1",
+        "0..1"
+      ],
+      "navigation_sources": {},
+      "sql_columns": [
+        [
+          "Example.Archive_Id",
+          "Id"
+        ]
+      ],
+      "columns": [
+        [
+          "Example.Archive_Id",
+          "Id"
+        ]
+      ]
+    }
+  ],
+  "conventions": [
+    "Entity type names identify tables. Namespace qualification disambiguates duplicate names.",
+    "Joined inheritance: a derived row shares its primary key with a required base row; inherited properties live on the declaring table.",
+    "Optional composite references with all-nullable fields use all-or-none nulls. Inferred foreign-key columns follow the relationship ID and target key name.",
+    "Dynamic properties first seen in payloads require an explicit storage mapping.",
+    "Consult the source metadata for operations, service behavior, computed values and annotations.",
+    "Foreign keys enforce dependent references. Minimum dependent counts per principal require application validation."
+  ],
+  "entity_containers": {
+    "Example.Service": {
+      "extends": null,
+      "resources": {
+        "Items": {
+          "kind": "EntitySet",
+          "entity_type": "Example.Item",
+          "table": "Item",
+          "declaration": "Example.Service/Items",
+          "origin": "Example.Service/Items",
+          "declared_navigation_bindings": {}
+        },
+        "Purchases": {
+          "kind": "EntitySet",
+          "entity_type": "Example.Purchase",
+          "table": "Purchase",
+          "declaration": "Example.Service/Purchases",
+          "origin": "Example.Service/Purchases",
+          "declared_navigation_bindings": {}
+        }
+      }
+    }
+  },
+  "shared_entity_set_keys": {},
+  "required_pragmas": {
+    "foreign_keys": 1
+  },
+  "structured_properties": [],
+  "collections": [],
+  "summary": {
+    "sqlite_tables": 2,
+    "sqlite_foreign_keys": 2,
+    "collection_tables": 0,
+    "entity_tables": 2,
+    "association_tables": 0,
+    "declared_properties": 3,
+    "declared_relationships": 1,
+    "inferred_relationships": [
+      "Example.Archive"
+    ],
+    "renamed_columns": []
+  },
+  "input_sha256": {
+    "metadata": "6d5ec87476a2acbdaa1dd83ed9946a687c51e6906e88371d3f6bcfdc5341413f"
+  },
+  "schema_sql_sha256": "c4b3eb51f898ed73d052dfd9abf721c8b329f481d8f03207d8614eb84cabc16f"
+}

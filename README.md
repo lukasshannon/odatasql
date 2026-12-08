@@ -1,0 +1,106 @@
+# odatasql
+
+Generate SQLite tables from OData XML metadata. The compiler runs offline and accepts either an EDMX file or a directory produced by the optional capture command.
+
+## Version 1.0 scope
+
+Version 1.0 compiles OData XML metadata into an offline SQLite recipe on Python 3.12+ and SQLite 3.38+. Entity types map to typed tables, structural properties to columns or owned tables, and supported navigations to foreign keys or link tables. The compiler also produces a property-by-property HTML report, a schema diagram, and a machine-readable mapping. The population command can load paged JSON entity sets when the model has closed, keyed, scalar entities and foreign keys supplied by declared properties or expanded navigations. [Storage model](docs/storage.md)
+
+The optional crawler captures a service definition for offline use. Selecting the Dataverse adapter adds Choice values and localized labels to the SQLite recipe and HTML report. Release tests cover the adapter with simulated Dataverse responses. [Capture guide](docs/capture.md#dataverse-choices)
+
+Review `mapping.json` for inferred relationships and rules the loader must enforce. Known limits include alternate keys across navigations, path-specific bindings, subtype-specific containment, some recursive complex types, service-defined collations, dynamic allowed values, and geographic operations. Comprehensive per-feature coverage and a strict enforcement mode are planned for a later release. [Known limitations](TODO.md)
+
+## Install
+
+Install Python 3.12 or later and Git. SQLite 3.38 or later is required. Check the version used by Python with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. The separate SQLite CLI is useful for running the sample queries.
+
+```sh
+git clone https://github.com/lukasshannon/odatasql.git
+cd odatasql
+python -m venv .venv
+```
+
+Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Run `python -m pip install .`. You can also install the wheel attached to the GitHub release with `python -m pip install odatasql-1.0.0-py3-none-any.whl`.
+
+## Quick start
+
+Replace the URL with your OData service root. You can also pass its `$metadata` URL.
+
+```sh
+odatasql capture --service-url https://example.org/odata/ --mode check --out build/capture
+odatasql inspect build/capture
+odatasql compile build/capture --out build/recipe
+sqlite3 build/service.db ".read build/recipe/schema.sql" ".tables"
+```
+
+Use `--prompt-token` to enter a bearer token without putting it in shell history. For automation, `--token-stdin` reads the token from a secure input stream. Use HTTPS for authenticated services. Keep captures and databases outside version control. [Capture and authentication](docs/capture.md)
+
+Open `build/recipe/schema.html` to review each property and its storage. If an external schema is missing, pass the URI and a permitted local copy using `--reference URI FILE`. If navigation mappings are inferred or depend on loader behavior, review `mapping.json` before importing rows. [External schema documents](docs/external-schemas.md)
+
+For a supported flat model, use the completed capture to create a populated database.
+
+```sh
+odatasql populate build/capture --out build/populated.db
+sqlite3 build/populated.db "PRAGMA foreign_key_check;" "PRAGMA integrity_check;"
+```
+
+Pass `--prompt-token` or `--token-stdin` again if the service requires authentication. Population uses conventional entity-set routes and follows same-route pagination. For an inferred foreign key, the loader expands a single-valued navigation from the dependent set when available. It otherwise expands the inverse navigation on the principal set and indexes the related identities, including composite keys. The output must be a new file. It is published after every entity set has loaded and SQLite integrity checks have passed. Models with collections, singletons, inheritance, open types, link tables, partially inferred relationships or unsupported primitive representations still require a separate loader.
+
+Try a fully offline example using fictional inventory data.
+
+```sh
+odatasql compile examples/catalog-v4/metadata.edmx --out build/catalog
+sqlite3 build/catalog.db ".read build/catalog/schema.sql" ".read examples/catalog-v4/rows.sql" "PRAGMA foreign_key_check;" "PRAGMA integrity_check;"
+```
+
+## Command line
+
+Run `python -m odatasql` or `python -m odatasql --help` from a source checkout to see the commands. Install with `python -m pip install .` to use the `odatasql` or `odata-sql` command from any directory.
+
+```sh
+odatasql capture --help
+odatasql inspect examples/catalog-v4/metadata.edmx
+odatasql compile examples/catalog-v4/metadata.edmx --out build/catalog
+```
+
+For Dataverse Choice values and localized labels, select the Dataverse adapter during capture. Compile the saved directory to include lookup tables in SQLite and labels beside each property in the HTML report. [Dataverse capture and SQL example](docs/capture.md#dataverse-choices)
+
+The [example datasets](examples/README.md) include offline models, SQLite rows, a saved Northwind capture, and live service commands.
+
+## Compile a schema
+
+From the repository root, use Python 3.12 or later and SQLite 3.38 or later. The compiler uses the Python standard library.
+
+```sh
+python -m odatasql.sqlite examples/catalog-v4/metadata.edmx --out build/catalog
+sqlite3 catalog.sqlite ".read build/catalog/schema.sql"
+```
+
+Use a new database for the recipe. Enable `PRAGMA foreign_keys = ON` on each writing connection. When `mapping.json` lists `recursive_triggers` under `required_pragmas`, also enable `PRAGMA recursive_triggers = ON` on that connection. The **SQLite connection settings** section of `schema.html` has the statements to run before starting a transaction. Every compilation writes four files in the output directory.
+
+| File | Contents |
+|---|---|
+| [schema.sql](examples/catalog-v4/recipe/schema.sql) | Executable SQLite schema |
+| [mapping.json](examples/catalog-v4/recipe/mapping.json) | OData names, storage mappings, relationships, and input hashes |
+| [schema.md](examples/catalog-v4/recipe/schema.md) | Mermaid diagram of every generated table, view, column, primary key, and foreign key. Open it on GitHub or in a Markdown preview with Mermaid support. |
+| [schema.html](examples/catalog-v4/recipe/schema.html) | Standalone offline view. Each OData property links to its physical SQLite columns or tables, with nested members, inherited keys, navigation joins, and a diagram of the generated schema. |
+
+The compiler and metadata inspector resolve XML elements by namespace. For example, an extension can attach a custom element named `Property` to a complex type. Only the EDM declaration contributes a column to SQLite and a property row to the HTML view. [CSDL annotation elements](https://learn.microsoft.com/en-us/openspecs/windows_protocols/mc-csdl/d51fd43f-1a10-4314-98da-7c1650086bc9)
+
+## Documentation
+
+- [Catalog example](docs/catalog.md)
+- [Compile with external schema documents](docs/external-schemas.md)
+- [Capture metadata](docs/capture.md)
+- [SQLite storage and relationships](docs/storage.md)
+- [Primitive type mappings](docs/types.md)
+- [Inspect local response samples](docs/inspection.md)
+- [Development checks](docs/development.md)
+
+## Tests
+
+The test suites under `tests/` cover capture, metadata models, SQLite storage, relationships, primitive types, generated output, and inspection tools. Run the whole suite with `python -m pytest` or select a directory, for example `python -m pytest tests/relationships`.
+
+## Licensing
+
+Original project materials use the MIT license. Upstream standards and separately installed dependencies have their own terms. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

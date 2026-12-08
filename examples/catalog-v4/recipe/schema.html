@@ -1,0 +1,252 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OData to SQLite · Property mapping</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #19313a;
+  background: #f8faf9;
+  font:
+    16px/1.5 'Segoe UI',
+    sans-serif;
+}
+main {
+  max-width: 100rem;
+  margin: auto;
+  padding: clamp(0.8rem, 3vw, 3rem);
+}
+header,
+footer {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(1.7rem, 3vw, 2.6rem);
+}
+p {
+  margin: 0.4rem 0 1rem;
+}
+a {
+  color: #155578;
+}
+code {
+  font:
+    0.94em Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.55rem 1rem;
+  overflow-wrap: anywhere;
+}
+thead th {
+  color: white;
+  background: #164e63;
+}
+thead th + th {
+  background: #794724;
+}
+tbody th {
+  background: white;
+  border-top: 1px solid #c1ced1;
+}
+td {
+  border-bottom: 1px solid #d1dbdd;
+  background: #eef7fa;
+}
+td + td {
+  background: #fff7eb;
+  border-left: 3px solid white;
+}
+td small,
+td a {
+  display: block;
+}
+td small {
+  color: #3e5660;
+}
+td a {
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+.objects {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 2.4rem;
+  padding: 1.2rem;
+  align-items: start;
+}
+.objects > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: -1;
+}
+article {
+  padding: 0.8rem;
+  border: 1px solid #a88462;
+  border-radius: 6px;
+  background: #fff8ef;
+  overflow-wrap: anywhere;
+}
+article h3 {
+  margin: 0 0 0.6rem;
+}
+article h3 small {
+  font-size: 0.75em;
+  font-weight: normal;
+}
+ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+li {
+  padding: 0.25rem 0;
+}
+.keys {
+  border-top: 1px solid #c9b9a7;
+  margin-top: 0.5rem;
+  padding-top: 0.4rem;
+}
+:target {
+  outline: 3px solid #227397;
+  outline-offset: 2px;
+}
+footer {
+  justify-content: start;
+  margin-top: 1.5rem;
+}
+@media (max-width: 620px) {
+  body {
+    font-size: 14px;
+  }
+  th,
+  td {
+    padding: 0.45rem;
+  }
+}
+</style></head><body><main>
+<header><h1>OData → SQLite</h1><a href="#physical">SQLite tables and keys ↓</a></header>
+<p>Follow each source property across to its storage. Select a SQL name to see its columns and keys.</p>
+<details><summary>SQLite connection settings</summary><p>Run these statements on every writing connection before starting a transaction.</p><pre><code>PRAGMA foreign_keys = 1;</code></pre></details>
+<details><summary>Missing schema inputs</summary><p>Supply each missing document with <code>--reference URI FILE</code> and compile again to include its selected declarations.</p><ul>
+<li><code>https://metadata.invalid/core.xml</code> · Namespace <code>Org.OData.Core.V1</code> (referenced by <code>$metadata</code>)</li>
+</ul></details>
+<table aria-label="OData property mappings"><thead><tr><th scope="col">OData model · input</th>
+<th scope="col">SQLite storage · output</th></tr></thead>
+<tbody><tr><th scope="rowgroup" colspan="2">Example.Record</th></tr>
+<tr><td><code>Example.Record</code><small>Entity type</small></td><td><a href="#t6"><code>Record</code></a></td></tr>
+<tr><td><code>Id</code><small>Edm.String · Nullable=false · MaxLength=40</small></td><td><a href="#t6-c0"><code>Record.Id · TEXT</code></a></td></tr>
+</tbody>
+<tbody><tr><th scope="rowgroup" colspan="2">Example.Item</th></tr>
+<tr><td><code>Example.Item</code><small>Entity type</small></td><td><a href="#t6"><code>Record</code></a><a href="#t3"><code>Item</code></a></td></tr>
+<tr><td><code>Id</code><small>Edm.String · Nullable=false · MaxLength=40</small></td><td><a href="#t6-c0"><code>Record.Id · TEXT</code></a><a href="#t3-c0"><code>Item.Id · TEXT</code></a><small>Inherited from Example.Record.</small></td></tr>
+<tr><td><code>Amount</code><small>Edm.Decimal · Precision=12 · Scale=3</small></td><td><a href="#t3-c1"><code>Item.Amount · TEXT</code></a><small>Bind base-ten text from odatasql.edm.Decimal.to_sql() to preserve every digit. SQLite text ordering is lexical. For numeric ordering, call odatasql.sqlite.decimals.register_decimal_operations(connection) and use COLLATE ODATA_DECIMAL.</small></td></tr>
+<tr><td><code>State</code><small>E.State · Nullable=false · DefaultValue=Open · Underlying type Edm.Int32</small></td><td><a href="#t3-c2"><code>Item.State · INTEGER</code></a><a href="#t0-c1"><code>@enum/Example.State.name</code></a><a href="#t0-c2"><code>@enum/Example.State.value</code></a><a href="#t0-c3"><code>@enum/Example.State.is_canonical</code></a><small>Store the integer value. To display a name, left join the lookup view on value and is_canonical = 1.</small></td></tr>
+<tr><td><code>Details</code><small>E.Details</small></td><td><a href="#t3-c3"><code>Item.Details__present · INTEGER</code></a><a href="#t3-c4"><code>Item.Details__Label · TEXT</code></a></td></tr>
+<tr><td><code>Details/Label</code><small>Edm.String · DefaultValue=Standard</small></td><td><a href="#t3-c4"><code>Item.Details__Label · TEXT</code></a></td></tr>
+<tr><td><code>Tags</code><small>Collection(Edm.String) · Nullable=false</small></td><td><a href="#t4"><code>Item__Tags</code></a><a href="#t4-c0"><code>Item__Tags.owner__Id · TEXT</code></a><a href="#t4-c1"><code>Item__Tags.ordinal · INTEGER</code></a><a href="#t4-c2"><code>Item__Tags.value · TEXT</code></a></td></tr>
+<tr><td><code>Purchases</code><small>Collection(E.Purchase)</small></td><td><a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a><a href="#t3-c0"><code>Item.Id · TEXT</code></a><small>Foreign key from Purchase to Item.</small></td></tr>
+</tbody>
+<tbody><tr><th scope="rowgroup" colspan="2">Example.Purchase</th></tr>
+<tr><td><code>Example.Purchase</code><small>Entity type</small></td><td><a href="#t5"><code>Purchase</code></a></td></tr>
+<tr><td><code>Id</code><small>Edm.Int32 · Nullable=false</small></td><td><a href="#t5-c0"><code>Purchase.Id · INTEGER</code></a></td></tr>
+<tr><td><code>ItemId</code><small>Edm.String · Nullable=false</small></td><td><a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></td></tr>
+<tr><td><code>Item</code><small>E.Item · Nullable=false</small></td><td><a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a><a href="#t3-c0"><code>Item.Id · TEXT</code></a><small>Foreign key from Purchase to Item.</small></td></tr>
+</tbody>
+<tbody><tr><th scope="rowgroup" colspan="2">Other.Comment</th></tr>
+<tr><td><code>Other.Comment</code><small>Entity type</small></td><td><a href="#t2"><code>Comment</code></a></td></tr>
+<tr><td><code>Id</code><small>Edm.Int32 · Nullable=false</small></td><td><a href="#t2-c0"><code>Comment.Id · INTEGER</code></a></td></tr>
+<tr><td><code>Purchase</code><small>E.Purchase</small></td><td><a href="#t2-c1"><code>Comment.Other.Comment.Purchase_@set · TEXT</code></a><a href="#t2-c2"><code>Comment.Other.Comment.Purchase_Id · INTEGER</code></a><a href="#t5-c2"><code>Purchase.@set · TEXT</code></a><a href="#t5-c0"><code>Purchase.Id · INTEGER</code></a><small>Foreign key from Comment to Purchase.</small></td></tr>
+</tbody>
+<tbody><tr><th scope="rowgroup" colspan="2">Example.State</th></tr>
+<tr><td><code>Example.State</code><small>Enumeration · Edm.Int32</small></td><td><a href="#t0"><code>@enum/Example.State</code></a><a href="#t3-c2"><code>Item.State · INTEGER</code></a></td></tr>
+<tr><td><code>Open</code><small>Enum member · 1</small></td><td><a href="#t0-c2"><code>@enum/Example.State.value</code></a></td></tr>
+<tr><td><code>Closed</code><small>Enum member · 2</small></td><td><a href="#t0-c2"><code>@enum/Example.State.value</code></a></td></tr>
+</tbody>
+<tbody><tr><th scope="rowgroup" colspan="2">Example.Service</th></tr>
+<tr><td><code>Items</code><small>EntitySet · Example.Item</small></td><td><a href="#t6"><code>Record</code></a><a href="#t3"><code>Item</code></a></td></tr>
+<tr><td><code>Purchases</code><small>EntitySet · Example.Purchase</small></td><td><a href="#t5"><code>Purchase</code></a><a href="#t5-c2"><code>Purchase.@set · TEXT</code></a><small>Set @set to Example.Service/Purchases.</small></td></tr>
+<tr><td><code>CurrentPurchase</code><small>Singleton · Example.Purchase · non-nullable</small></td><td><a href="#t5"><code>Purchase</code></a><a href="#t5-c2"><code>Purchase.@set · TEXT</code></a><a href="#t1-c0"><code>@singleton/Example.Service/CurrentPurchase.@slot · INTEGER</code></a><a href="#t1-c1"><code>@singleton/Example.Service/CurrentPurchase.target_@set · TEXT</code></a><a href="#t1-c2"><code>@singleton/Example.Service/CurrentPurchase.target_Id · INTEGER</code></a><small>Use the existing entity&#x27;s @set when binding a known row. For an independent singleton, set @set to Example.Service/CurrentPurchase. An empty binding table means the singleton has not been loaded.</small></td></tr>
+</tbody>
+</table><h2 id="physical">SQLite tables and foreign keys</h2>
+<p>PK marks a primary key and FK marks a foreign key. Arrows point to the referenced table.</p>
+<div class="objects">
+
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">
+<path d="M0 0 L6 3 L0 6" fill="none" stroke="#546c74"/></marker></defs><g></g></svg>
+<article id="t0"><h3><code>@enum/Example.State</code> <small>view</small></h3><ul><li id="t0-c0"><strong></strong> <code>ordinal</code> </li><li id="t0-c1"><strong></strong> <code>name</code> </li><li id="t0-c2"><strong></strong> <code>value</code> </li><li id="t0-c3"><strong></strong> <code>is_canonical</code> </li></ul></article>
+<article id="t1"><h3><code>@singleton/Example.Service/CurrentPurchase</code> <small>table</small></h3><ul><li id="t1-c0"><strong>PK</strong> <code>@slot</code> INTEGER · default 1</li><li id="t1-c1"><strong>FK1.1</strong> <code>target_@set</code> TEXT</li><li id="t1-c2"><strong>FK1.2</strong> <code>target_Id</code> INTEGER</li></ul><ul class="keys"><li>FK1 · <code>target_@set, target_Id</code> → <a href="#t5"><code>Purchase</code></a> <code>(@set, Id)</code></li></ul></article>
+<article id="t2"><h3><code>Comment</code> <small>table</small></h3><ul><li id="t2-c0"><strong>PK</strong> <code>Id</code> INTEGER</li><li id="t2-c1"><strong>FK1.1</strong> <code>Other.Comment.Purchase_@set</code> TEXT · nullable</li><li id="t2-c2"><strong>FK1.2</strong> <code>Other.Comment.Purchase_Id</code> INTEGER · nullable</li></ul><ul class="keys"><li>FK1 · <code>Other.Comment.Purchase_@set, Other.Comment.Purchase_Id</code> → <a href="#t5"><code>Purchase</code></a> <code>(@set, Id)</code></li></ul></article>
+<article id="t3"><h3><code>Item</code> <small>table</small></h3><ul><li id="t3-c0"><strong>PK / FK1</strong> <code>Id</code> TEXT</li><li id="t3-c1"><strong></strong> <code>Amount</code> TEXT · nullable</li><li id="t3-c2"><strong></strong> <code>State</code> INTEGER · default 1</li><li id="t3-c3"><strong></strong> <code>Details__present</code> INTEGER · default 0</li><li id="t3-c4"><strong></strong> <code>Details__Label</code> TEXT · nullable when Details__present = 1, NULL when Details__present = 0</li></ul><ul class="keys"><li>FK1 · <code>Id</code> → <a href="#t6"><code>Record</code></a> <code>(Id)</code> · on delete cascade</li><li class="lookup"><code>State</code> → <a href="#t0-c2"><code>@enum/Example.State.value</code></a> (enum lookup)<details><summary>Query exact enum names in SQLite</summary><pre><code>SELECT src.*, member.name AS &quot;enum_name&quot;, src.&quot;State&quot; AS &quot;selected_code&quot;
+FROM &quot;Item&quot; AS src
+LEFT JOIN &quot;@enum/Example.State&quot; AS member
+    ON member.value = +src.&quot;State&quot; AND member.is_canonical = 1;</code></pre></details></li></ul></article>
+<article id="t4"><h3><code>Item__Tags</code> <small>table</small></h3><ul><li id="t4-c0"><strong>PK1 / FK1</strong> <code>owner__Id</code> TEXT</li><li id="t4-c1"><strong>PK2</strong> <code>ordinal</code> INTEGER</li><li id="t4-c2"><strong></strong> <code>value</code> TEXT</li></ul><ul class="keys"><li>FK1 · <code>owner__Id</code> → <a href="#t3"><code>Item</code></a> <code>(Id)</code> · on delete cascade</li></ul></article>
+<article id="t5"><h3><code>Purchase</code> <small>table</small></h3><ul><li id="t5-c0"><strong>PK2</strong> <code>Id</code> INTEGER</li><li id="t5-c1"><strong>FK1</strong> <code>ItemId</code> TEXT</li><li id="t5-c2"><strong>PK1</strong> <code>@set</code> TEXT</li></ul><ul class="keys"><li>FK1 · <code>ItemId</code> → <a href="#t3"><code>Item</code></a> <code>(Id)</code></li></ul></article>
+<article id="t6"><h3><code>Record</code> <small>table</small></h3><ul><li id="t6-c0"><strong>PK / FK1</strong> <code>Id</code> TEXT</li></ul><ul class="keys"><li>FK1 · <code>Id</code> → <a href="#t3"><code>Item</code></a> <code>(Id)</code></li></ul></article>
+</div>
+
+<script>
+const grid = document.querySelector('.objects');
+function draw() {
+  const layer = grid.querySelector('svg g');
+  const origin = grid.getBoundingClientRect();
+  const paths = document.createDocumentFragment();
+  for (const link of grid.querySelectorAll('.keys a')) {
+    const card = link.closest('article').getBoundingClientRect();
+    const target = document.querySelector(link.hash).closest('article').getBoundingClientRect();
+    const startY = link.getBoundingClientRect().top - origin.top + 8;
+    const endY = target.top - origin.top + 16;
+    const side = target.left > card.left ? 1 : -1;
+    const x = (side === 1 ? card.right : card.left) - origin.left;
+    const sameColumn = Math.abs(card.left - target.left) < 1;
+    const endX = (sameColumn || side === 1 ? target.left : target.right) - origin.left;
+    const bend = x + side * 12;
+    const channel = target.top - origin.top - 10;
+    const approach = endX + (sameColumn ? -12 : -side * 12);
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    line.setAttribute(
+      'd',
+      sameColumn
+        ? `M ${x} ${startY} H ${bend} V ${endY} H ${endX}`
+        : `M ${x} ${startY} H ${bend} V ${channel} H ${approach} V ${endY} H ${endX}`,
+    );
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', '#546c74');
+    line.setAttribute('marker-end', 'url(#arrow)');
+    if (link.closest('li').classList.contains('lookup'))
+      line.setAttribute('stroke-dasharray', '4 3');
+    paths.append(line);
+  }
+  layer.replaceChildren(paths);
+}
+new ResizeObserver(draw).observe(grid);
+</script>
+
+<footer>
+<a href="schema.sql">SQLite DDL</a><a href="mapping.json">Mapping report</a>
+<a href="schema.md">Relationship diagram (Mermaid)</a></footer></main></body></html>

@@ -1,0 +1,71 @@
+{
+  "Demo.apple": {
+    "uses": {
+      "kind": "MultiSelectPicklist",
+      "options": [
+        {
+          "value": 1,
+          "labels": [
+            {
+              "language": 1033,
+              "label": "Pie"
+            },
+            {
+              "language": 1036,
+              "label": "Tarte"
+            }
+          ]
+        },
+        {
+          "value": 11,
+          "labels": [
+            {
+              "language": 1033,
+              "label": "Juice"
+            }
+          ]
+        }
+      ]
+    },
+    "ripeness": {
+      "kind": "Picklist",
+      "options": [
+        {
+          "value": 2,
+          "labels": [
+            {
+              "language": 1033,
+              "label": "Ripe <ready>"
+            },
+            {
+              "language": 1036,
+              "label": "Mûre"
+            }
+          ]
+        },
+        {
+          "value": 7,
+          "labels": []
+        }
+      ]
+    },
+    "color": {
+      "kind": "Picklist",
+      "options": [
+        {
+          "value": 2,
+          "labels": [
+            {
+              "language": 1033,
+              "label": "Red"
+            },
+            {
+              "language": 1036,
+              "label": "Rouge"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

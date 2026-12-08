@@ -1,0 +1,8 @@
+black==26.10.1
+mypy==2.4.1
+pytest
+requests
+ruff==0.17.6
+shapely>=2.1
+types-requests
+types-shapely

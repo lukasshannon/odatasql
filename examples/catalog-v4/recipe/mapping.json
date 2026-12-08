@@ -1,0 +1,572 @@
+{
+  "entities": {
+    "Example.Record": {
+      "table": "Record",
+      "base_type": null,
+      "key": [
+        "Id"
+      ],
+      "properties": {
+        "Id": {
+          "column": "Id",
+          "type": "Edm.String",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.String",
+            "Nullable": "false",
+            "MaxLength": "40"
+          },
+          "required": true,
+          "notes": []
+        }
+      },
+      "abstract": true,
+      "write_tables": [
+        "Record"
+      ],
+      "property_targets": {
+        "Id": [
+          {
+            "object": "Record",
+            "column": "Id"
+          }
+        ]
+      }
+    },
+    "Example.Item": {
+      "table": "Item",
+      "base_type": "E.Record",
+      "key": [
+        "Id"
+      ],
+      "properties": {
+        "Id": {
+          "column": "Id",
+          "type": "Edm.String",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.String",
+            "Nullable": "false",
+            "MaxLength": "40"
+          },
+          "required": true,
+          "notes": []
+        },
+        "Amount": {
+          "column": "Amount",
+          "type": "Edm.Decimal",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "Amount",
+            "Type": "Edm.Decimal",
+            "Precision": "12",
+            "Scale": "3"
+          },
+          "required": false,
+          "notes": [
+            "Bind base-ten text from odatasql.edm.Decimal.to_sql() to preserve every digit. SQLite text ordering is lexical. For numeric ordering, call odatasql.sqlite.decimals.register_decimal_operations(connection) and use COLLATE ODATA_DECIMAL."
+          ]
+        },
+        "State": {
+          "column": "State",
+          "type": "E.State",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "State",
+            "Type": "E.State",
+            "Nullable": "false",
+            "DefaultValue": "Open"
+          },
+          "required": true,
+          "notes": [],
+          "enumeration": "Example.State",
+          "underlying_type": "Edm.Int32"
+        },
+        "Details/@present": {
+          "column": "Details__present",
+          "type": "Edm.Boolean",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Details__present",
+            "Type": "Edm.Boolean",
+            "DefaultValue": "false"
+          },
+          "required": true,
+          "notes": []
+        },
+        "Details/Label": {
+          "column": "Details__Label",
+          "type": "Edm.String",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "Label",
+            "Type": "Edm.String",
+            "DefaultValue": "Standard"
+          },
+          "required": false,
+          "notes": [],
+          "presence_column": "Details__present",
+          "required_when_present": false
+        }
+      },
+      "open_type": true,
+      "write_tables": [
+        "Record",
+        "Item"
+      ],
+      "property_targets": {
+        "Id": [
+          {
+            "object": "Record",
+            "column": "Id"
+          },
+          {
+            "object": "Item",
+            "column": "Id"
+          }
+        ],
+        "Amount": [
+          {
+            "object": "Item",
+            "column": "Amount"
+          }
+        ],
+        "State": [
+          {
+            "object": "Item",
+            "column": "State"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "name"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "value"
+          },
+          {
+            "object": "@enum/Example.State",
+            "column": "is_canonical"
+          }
+        ],
+        "Details": [
+          {
+            "object": "Item",
+            "column": "Details__present"
+          },
+          {
+            "object": "Item",
+            "column": "Details__Label"
+          }
+        ],
+        "Details/Label": [
+          {
+            "object": "Item",
+            "column": "Details__Label"
+          }
+        ],
+        "Tags": [
+          {
+            "object": "Item__Tags",
+            "column": null
+          },
+          {
+            "object": "Item__Tags",
+            "column": "owner__Id"
+          },
+          {
+            "object": "Item__Tags",
+            "column": "ordinal"
+          },
+          {
+            "object": "Item__Tags",
+            "column": "value"
+          }
+        ],
+        "Purchases": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          },
+          {
+            "object": "Item",
+            "column": "Id"
+          }
+        ]
+      }
+    },
+    "Example.Purchase": {
+      "table": "Purchase",
+      "base_type": null,
+      "key": [
+        "Id"
+      ],
+      "properties": {
+        "Id": {
+          "column": "Id",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.Int32",
+            "Nullable": "false"
+          },
+          "required": true,
+          "notes": []
+        },
+        "ItemId": {
+          "column": "ItemId",
+          "type": "Edm.String",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "ItemId",
+            "Type": "Edm.String",
+            "Nullable": "false"
+          },
+          "required": true,
+          "notes": []
+        }
+      },
+      "set_column": "@set",
+      "write_tables": [
+        "Purchase"
+      ],
+      "property_targets": {
+        "Id": [
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ],
+        "ItemId": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          }
+        ],
+        "Item": [
+          {
+            "object": "Purchase",
+            "column": "ItemId"
+          },
+          {
+            "object": "Item",
+            "column": "Id"
+          }
+        ]
+      }
+    },
+    "Other.Comment": {
+      "table": "Comment",
+      "base_type": null,
+      "key": [
+        "Id"
+      ],
+      "properties": {
+        "Id": {
+          "column": "Id",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.Int32",
+            "Nullable": "false"
+          },
+          "required": true,
+          "notes": []
+        },
+        "Other.Comment.Purchase_@set": {
+          "column": "Other.Comment.Purchase_@set",
+          "type": "Edm.String",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "@set",
+            "Type": "Edm.String"
+          },
+          "required": false,
+          "notes": []
+        },
+        "Other.Comment.Purchase_Id": {
+          "column": "Other.Comment.Purchase_Id",
+          "type": "Edm.Int32",
+          "sqlite_type": "INTEGER",
+          "facets": {
+            "Name": "Id",
+            "Type": "Edm.Int32"
+          },
+          "required": false,
+          "notes": []
+        }
+      },
+      "write_tables": [
+        "Comment"
+      ],
+      "property_targets": {
+        "Id": [
+          {
+            "object": "Comment",
+            "column": "Id"
+          }
+        ],
+        "Purchase": [
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_@set"
+          },
+          {
+            "object": "Comment",
+            "column": "Other.Comment.Purchase_Id"
+          },
+          {
+            "object": "Purchase",
+            "column": "@set"
+          },
+          {
+            "object": "Purchase",
+            "column": "Id"
+          }
+        ]
+      }
+    }
+  },
+  "relationships": [
+    {
+      "id": "Example.Purchase.Item",
+      "principal": "Example.Item",
+      "dependent": "Example.Purchase",
+      "mapping": "declared",
+      "multiplicities": [
+        "1",
+        "*"
+      ],
+      "navigation_sources": {
+        "Example.Purchase.Item": "dependent",
+        "Example.Item.Purchases": "principal"
+      },
+      "sql_columns": [
+        [
+          "ItemId",
+          "Id"
+        ]
+      ],
+      "columns": [
+        [
+          "ItemId",
+          "Id"
+        ]
+      ]
+    },
+    {
+      "id": "Other.Comment.Purchase",
+      "principal": "Example.Purchase",
+      "dependent": "Other.Comment",
+      "mapping": "inferred",
+      "multiplicities": [
+        "0..1",
+        "*"
+      ],
+      "navigation_sources": {
+        "Other.Comment.Purchase": "dependent"
+      },
+      "sql_columns": [
+        [
+          "Other.Comment.Purchase_@set",
+          "@set"
+        ],
+        [
+          "Other.Comment.Purchase_Id",
+          "Id"
+        ]
+      ],
+      "columns": [
+        [
+          "Other.Comment.Purchase_@set",
+          "@set"
+        ],
+        [
+          "Other.Comment.Purchase_Id",
+          "Id"
+        ]
+      ]
+    }
+  ],
+  "conventions": [
+    "Entity type names identify tables. Namespace qualification disambiguates duplicate names.",
+    "Joined inheritance: a derived row shares its primary key with a required base row; inherited properties live on the declaring table.",
+    "Optional composite references with all-nullable fields use all-or-none nulls. Inferred foreign-key columns follow the relationship ID and target key name.",
+    "Dynamic properties first seen in payloads require an explicit storage mapping.",
+    "Consult the source metadata for operations, service behavior, computed values and annotations.",
+    "Foreign keys enforce dependent references. Minimum dependent counts per principal require application validation."
+  ],
+  "entity_containers": {
+    "Example.Service": {
+      "extends": null,
+      "resources": {
+        "Items": {
+          "kind": "EntitySet",
+          "entity_type": "Example.Item",
+          "table": "Item",
+          "declaration": "Example.Service/Items",
+          "origin": "Example.Service/Items",
+          "declared_navigation_bindings": {}
+        },
+        "Purchases": {
+          "kind": "EntitySet",
+          "entity_type": "Example.Purchase",
+          "table": "Purchase",
+          "declaration": "Example.Service/Purchases",
+          "origin": "Example.Service/Purchases",
+          "declared_navigation_bindings": {}
+        },
+        "CurrentPurchase": {
+          "kind": "Singleton",
+          "entity_type": "Example.Purchase",
+          "table": "Purchase",
+          "declaration": "Example.Service/CurrentPurchase",
+          "origin": "Example.Service/CurrentPurchase",
+          "declared_navigation_bindings": {},
+          "nullable": false,
+          "singleton_binding": {
+            "table": "@singleton/Example.Service/CurrentPurchase",
+            "slot_column": "@slot",
+            "key_columns": [
+              [
+                "target_@set",
+                "@set"
+              ],
+              [
+                "target_Id",
+                "Id"
+              ]
+            ]
+          }
+        }
+      }
+    }
+  },
+  "shared_entity_set_keys": {},
+  "required_pragmas": {
+    "foreign_keys": 1
+  },
+  "singleton_key_scopes": {
+    "Example.Purchase": [
+      "Example.Service/CurrentPurchase",
+      "Example.Service/Purchases"
+    ]
+  },
+  "enumerations": {
+    "Example.State": {
+      "underlying_type": "Edm.Int32",
+      "is_flags": false,
+      "members": {
+        "Open": 1,
+        "Closed": 2
+      },
+      "columns": [
+        {
+          "table": "Item",
+          "column": "State"
+        }
+      ],
+      "view": "@enum/Example.State"
+    }
+  },
+  "conditional_defaults": {
+    "Item": {
+      "Details__Label": {
+        "property": "Details/Label",
+        "presence_column": "Details__present",
+        "value": "Standard"
+      }
+    }
+  },
+  "unresolved_includes": [
+    {
+      "document": "$metadata",
+      "uri": "https://metadata.invalid/core.xml",
+      "namespace": "Org.OData.Core.V1"
+    }
+  ],
+  "structured_properties": [
+    {
+      "owner_table": "Item",
+      "property": "Details",
+      "type": "E.Details",
+      "presence_column": "Details__present"
+    }
+  ],
+  "optional_when_present": {
+    "Item": {
+      "Details__Label": "Details__present"
+    }
+  },
+  "collections": [
+    {
+      "owner_table": "Item",
+      "property": "Tags",
+      "collection_table": "Item__Tags",
+      "owner_columns": [
+        "owner__Id"
+      ],
+      "owner_reference": [
+        [
+          "owner__Id",
+          "Id"
+        ]
+      ],
+      "position": "ordinal",
+      "item_type": "Edm.String",
+      "nullable_items": false,
+      "item_properties": {
+        "value": {
+          "column": "value",
+          "type": "Edm.String",
+          "sqlite_type": "TEXT",
+          "facets": {
+            "Name": "value",
+            "Type": "Edm.String",
+            "Nullable": "false"
+          },
+          "required": true,
+          "notes": []
+        }
+      },
+      "columns": {
+        "owner__Id": "owner__Id",
+        "ordinal": "ordinal",
+        "value": "value"
+      }
+    }
+  ],
+  "summary": {
+    "sqlite_tables": 6,
+    "sqlite_foreign_keys": 6,
+    "collection_tables": 1,
+    "entity_tables": 4,
+    "association_tables": 0,
+    "declared_properties": 8,
+    "declared_relationships": 1,
+    "inferred_relationships": [
+      "Other.Comment.Purchase"
+    ],
+    "renamed_columns": [
+      {
+        "entity": "Example.Item",
+        "property": "Details/@present",
+        "column": "Details__present"
+      },
+      {
+        "entity": "Example.Item",
+        "property": "Details/Label",
+        "column": "Details__Label"
+      }
+    ],
+    "singleton_tables": 1
+  },
+  "input_sha256": {
+    "metadata": "a16eb10d4a5fbdc65df6f5739ead93edf5609a1121dd1062972e870a5fffca90"
+  },
+  "schema_sql_sha256": "95a27fee020eb55515cc5735a87da0347c9182e527c9d14fcfb9416fabe1d2ec"
+}

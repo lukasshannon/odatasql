@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="1.0" xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="Example" Alias="E" xmlns="http://schemas.microsoft.com/ado/2009/11/edm">
+      <EntityType Name="Item">
+        <Key><PropertyRef Name="Id" /></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false" />
+        <NavigationProperty Name="Purchases" Relationship="E.ItemPurchases" FromRole="Item" ToRole="Purchase" />
+      </EntityType>
+      <EntityType Name="Purchase">
+        <Key><PropertyRef Name="Id" /></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false" />
+        <Property Name="ItemId" Type="Edm.Int32" />
+        <NavigationProperty Name="Item" Relationship="E.ItemPurchases" FromRole="Purchase" ToRole="Item" />
+      </EntityType>
+      <Association Name="ItemPurchases">
+        <End Role="Item" Type="E.Item" Multiplicity="1" />
+        <End Role="Purchase" Type="E.Purchase" Multiplicity="*" />
+        <ReferentialConstraint>
+          <Principal Role="Item"><PropertyRef Name="Id" /></Principal>
+          <Dependent Role="Purchase"><PropertyRef Name="ItemId" /></Dependent>
+        </ReferentialConstraint>
+      </Association>
+      <Association Name="Archive">
+        <End Role="Source" Type="E.Purchase" Multiplicity="1" />
+        <End Role="Copy" Type="E.Purchase" Multiplicity="0..1" />
+      </Association>
+      <EntityContainer Name="Service">
+        <EntitySet Name="Items" EntityType="E.Item" />
+        <EntitySet Name="Purchases" EntityType="E.Purchase" />
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

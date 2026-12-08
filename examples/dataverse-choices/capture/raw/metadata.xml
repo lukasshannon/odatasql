@@ -1,0 +1,8 @@
+<Edmx xmlns="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0"><DataServices>
+<Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Demo">
+<EntityType Name="apple"><Key><PropertyRef Name="id"/></Key>
+<Property Name="id" Type="Edm.Int32" Nullable="false"/>
+<Property Name="ripeness" Type="Edm.Int32"/><Property Name="color" Type="Edm.Int32"/>
+<Property Name="uses" Type="Edm.String"/>
+</EntityType><EntityContainer Name="Api"><EntitySet Name="apples" EntityType="Demo.apple"/>
+</EntityContainer></Schema></DataServices></Edmx>

@@ -1,0 +1,14 @@
+{
+  "mode": "check",
+  "survey_status": "complete",
+  "service_document_status": 200,
+  "declared_sets": 1,
+  "declared_singletons": 0,
+  "probes": [],
+  "advertised_resources": [
+    {
+      "name": "apples",
+      "kind": "EntitySet"
+    }
+  ]
+}

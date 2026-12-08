@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.01">
+  <edmx:Reference Uri="Severity.xml">
+    <edmx:Include Namespace="Diagnostics.Values" Alias="Values"/>
+  </edmx:Reference>
+  <edmx:DataServices>
+    <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Diagnostics">
+      <EntityType Name="Message">
+        <Key><PropertyRef Name="Id"/></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Severity" Type="Values.MessageSeverity" Nullable="false"/>
+      </EntityType>
+      <EntityContainer Name="Service">
+        <EntitySet Name="Messages" EntityType="Diagnostics.Message"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

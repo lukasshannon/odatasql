@@ -1,0 +1,152 @@
+{
+  "service_url": "https://org.example/api/data/v9.2",
+  "choice_sha256": "b9449f7febf1327ccde4a6cfaea0acb2e6b962c1f6ec00cca8cb0612d8c1b071",
+  "adapter": "dataverse",
+  "started": "2026-12-04T21:26:45+00:00",
+  "finished": "2026-12-04T21:26:45+00:00",
+  "run_status": "complete",
+  "requests": [
+    {
+      "label": "metadata",
+      "attempt": 1,
+      "method": "GET",
+      "url": "https://org.example/api/data/v9.2/$metadata",
+      "query_parameters": {},
+      "request_headers": {
+        "User-Agent": "python-requests/2.34.2",
+        "Accept-Encoding": "gzip, deflate, zstd",
+        "Accept": "application/xml",
+        "Connection": "keep-alive"
+      },
+      "timestamp": "2026-12-04T21:26:45+00:00",
+      "status": 200,
+      "content_type": "application/xml",
+      "bytes": 544,
+      "sha256": "ed95ac5b8da5aab58d8ab8dd4d128c6f5fe19c8f4ae6d38bc1e3f1342787b34b",
+      "response_headers": {
+        "Content-Type": "application/xml"
+      },
+      "file": "raw/metadata.xml",
+      "saved": "raw",
+      "saved_bytes": 544,
+      "saved_sha256": "ed95ac5b8da5aab58d8ab8dd4d128c6f5fe19c8f4ae6d38bc1e3f1342787b34b",
+      "message": null
+    },
+    {
+      "label": "dataverse-metadata",
+      "attempt": 1,
+      "method": "GET",
+      "url": "https://org.example/api/data/v9.2/EntityDefinitions?$select=LogicalName,EntitySetName&$expand=Attributes($select=LogicalName,AttributeTypeName)",
+      "query_parameters": {
+        "$select": "LogicalName,EntitySetName",
+        "$expand": "Attributes($select=LogicalName,AttributeTypeName)"
+      },
+      "request_headers": {
+        "User-Agent": "python-requests/2.34.2",
+        "Accept-Encoding": "gzip, deflate, zstd",
+        "Accept": "application/json",
+        "Connection": "keep-alive",
+        "Prefer": "odata.include-annotations=\"Microsoft.Dynamics.CRM.globalmetadataversion\""
+      },
+      "timestamp": "2026-12-04T21:26:45+00:00",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 315,
+      "sha256": "f988853ddb4f9baa19429badc4af622c1577c93c0b8a73584444abe8022e22f8",
+      "response_headers": {
+        "Content-Type": "application/json"
+      },
+      "file": null,
+      "saved": null,
+      "saved_bytes": 0,
+      "saved_sha256": null,
+      "message": null
+    },
+    {
+      "label": "dataverse-metadata",
+      "attempt": 1,
+      "method": "GET",
+      "url": "https://org.example/api/data/v9.2/EntityDefinitions(LogicalName='apple')/Attributes/Microsoft.Dynamics.CRM.MultiSelectPicklistAttributeMetadata?$select=LogicalName&$expand=OptionSet,GlobalOptionSet",
+      "query_parameters": {
+        "$select": "LogicalName",
+        "$expand": "OptionSet,GlobalOptionSet"
+      },
+      "request_headers": {
+        "User-Agent": "python-requests/2.34.2",
+        "Accept-Encoding": "gzip, deflate, zstd",
+        "Accept": "application/json",
+        "Connection": "keep-alive",
+        "Prefer": "odata.include-annotations=\"Microsoft.Dynamics.CRM.globalmetadataversion\""
+      },
+      "timestamp": "2026-12-04T21:26:45+00:00",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 306,
+      "sha256": "ec49c809f09bac9e9896b0702719e3f2ffa7a527e894d9fa0a69ce4b9efffa02",
+      "response_headers": {
+        "Content-Type": "application/json"
+      },
+      "file": null,
+      "saved": null,
+      "saved_bytes": 0,
+      "saved_sha256": null,
+      "message": null
+    },
+    {
+      "label": "dataverse-metadata",
+      "attempt": 1,
+      "method": "GET",
+      "url": "https://org.example/api/data/v9.2/EntityDefinitions(LogicalName='apple')/Attributes/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?$select=LogicalName&$expand=OptionSet,GlobalOptionSet",
+      "query_parameters": {
+        "$select": "LogicalName",
+        "$expand": "OptionSet,GlobalOptionSet"
+      },
+      "request_headers": {
+        "User-Agent": "python-requests/2.34.2",
+        "Accept-Encoding": "gzip, deflate, zstd",
+        "Accept": "application/json",
+        "Connection": "keep-alive",
+        "Prefer": "odata.include-annotations=\"Microsoft.Dynamics.CRM.globalmetadataversion\""
+      },
+      "timestamp": "2026-12-04T21:26:45+00:00",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 489,
+      "sha256": "7c2a049bd1a1b4e4457be774fc211c8f0d1d6159a209037a60f24b2b7685e599",
+      "response_headers": {
+        "Content-Type": "application/json"
+      },
+      "file": null,
+      "saved": null,
+      "saved_bytes": 0,
+      "saved_sha256": null,
+      "message": null
+    },
+    {
+      "label": "service",
+      "attempt": 1,
+      "method": "GET",
+      "url": "https://org.example/api/data/v9.2/",
+      "query_parameters": {},
+      "request_headers": {
+        "User-Agent": "python-requests/2.34.2",
+        "Accept-Encoding": "gzip, deflate, zstd",
+        "Accept": "application/json, application/atomsvc+xml;q=0.8",
+        "Connection": "keep-alive"
+      },
+      "timestamp": "2026-12-04T21:26:45+00:00",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 31,
+      "sha256": "6068940b915c645295d1a741a1e77ba59bd60d0e77f679d3ee67909636e8c9e1",
+      "response_headers": {
+        "Content-Type": "application/json"
+      },
+      "file": "raw/service.json",
+      "saved": "raw",
+      "saved_bytes": 31,
+      "saved_sha256": "6068940b915c645295d1a741a1e77ba59bd60d0e77f679d3ee67909636e8c9e1",
+      "message": null
+    }
+  ]
+}

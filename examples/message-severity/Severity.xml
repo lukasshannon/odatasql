@@ -1,0 +1,12 @@
+<Edmx xmlns="http://docs.oasis-open.org/odata/ns/edmx" Version="4.01">
+  <DataServices><Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Diagnostics.Values">
+    <TypeDefinition Name="MessageSeverity" UnderlyingType="Edm.String">
+      <Annotation Term="Org.OData.Validation.V1.AllowedValues"><Collection>
+        <Record><PropertyValue Property="Value" String="success"/><Annotation Term="Org.OData.Core.V1.Description" String="The task completed."/></Record>
+        <Record><PropertyValue Property="Value" String="info"/><Annotation Term="Org.OData.Core.V1.Description" String="A progress update."/></Record>
+        <Record><PropertyValue Property="Value" String="warning"/><Annotation Term="Org.OData.Core.V1.Description" String="Follow up on this result."/></Record>
+        <Record><PropertyValue Property="Value" String="error"/><Annotation Term="Org.OData.Core.V1.Description" String="The task stopped."/></Record>
+      </Collection></Annotation>
+    </TypeDefinition>
+  </Schema></DataServices>
+</Edmx>
