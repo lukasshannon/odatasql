@@ -15,6 +15,17 @@ Run `odatasql populate CAPTURE --out DATABASE` to populate from a complete captu
 
 Capture, fetch and populate default to ignoring environment proxy, CA bundle and netrc settings. Opt in with `--trust-env` to use the normal Requests environment, including `HTTPS_PROXY` and `REQUESTS_CA_BUNDLE`.
 
+## Paging large entity sets
+
+```sh
+odatasql populate build/capture --out build/catalog.db \
+  --page-size 250 --page-size-for '^Orders$=50'
+```
+
+By default, population follows server-provided continuation links. Set `--page-size N` to request ordered pages with `$top`, `$skip`, and `$orderby` on the complete entity key. A short page ends the read. Repeat `--page-size-for REGEX=N` to override the size for matching sets. The last matching override wins. When a server supplies a next link, the loader follows it verbatim for the remaining pages. A repeated page stops the read if the service appears to ignore `$skip`.
+
+Use `--on-server-error retry-paged` to restart a set read with a page size of 100 when its first unpaged request returns HTTP 500. A failure on a later page follows the normal `--on-error` policy. Both attempts count toward the same request budget. The report's `paging_fallback_sets` lists every set where the fallback was attempted, including those that still failed. The same options apply to `fetch`.
+
 ## Partial loads
 
 `--on-error abort` is the default. Use `--on-error skip` to roll back a failing entity set while retaining other sets. This also lets a failed inferred navigation expansion leave missing nullable foreign keys empty while loading the entity set without expansion. Rows that require unavailable inferred values can cause their set to be skipped. `--include REGEX` and `--exclude REGEX` match set names. Repeat either flag to match more patterns. Exclusion wins.

@@ -4,8 +4,8 @@
 
 ### Reading entity sets
 
-- [ ] **Client-driven paging.** Add `--page-size N` to read each set with `$top=N`, `$skip`, and an `$orderby` on its key until a short page arrives. Support repeatable per-set overrides with `--page-size-for REGEX=N`. Follow server-driven next links when they appear and use only one paging strategy per set. Stop if a repeated page shows the service is ignoring `$skip`.
-- [ ] **Fallback to client-driven paging.** Add `--on-server-error retry-paged` to retry a set once with a small page size after an unpaged HTTP 500. Record which sets needed the fallback.
+- [x] **Client-driven paging.** Use `--page-size N` and repeatable `--page-size-for REGEX=N` to request ordered offset pages. Follow any server continuations for the remaining pages. Stop if a repeated page shows the service is ignoring `$skip`.
+- [x] **Fallback to client-driven paging.** Use `--on-server-error retry-paged` to retry a set with 100 rows per page after an initial unpaged HTTP 500. The report lists attempted fallbacks.
 - [ ] **Probe mode.** Add `odatasql populate --probe` to request one row with `$top=1` from each selected set, count the probes against the request budget, and report HTTP statuses without writing a database.
 - [ ] **Per-set query options.** Accept a JSON file that maps set names to `$filter`, `$select`, and `$orderby` options. Reject row-shape changes such as `$expand` and `$apply`.
 

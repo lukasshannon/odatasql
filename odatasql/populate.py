@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import requests
 
@@ -90,11 +90,37 @@ class PopulationHTTP:
         raise AssertionError("The retry loop always returns a response or raises.")
 
 
-def page_rows(session: requests.Session | PopulationHTTP, url: str, limit: int) -> Iterator[dict]:
-    """Follow opaque continuations on the same collection route without redirecting."""
+class InitialUnpagedFailure(RequestFailure):
+    """The first request for a collection returned HTTP 500 before any rows were read."""
+
+
+def offset_url(url: str, key: Sequence[str], size: int, offset: int) -> str:
+    """Build an offset page URL while retaining options such as the root expansion."""
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    query.extend([("$top", str(size)), ("$skip", str(offset)), ("$orderby", ",".join(key))])
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def page_rows(
+    session: requests.Session | PopulationHTTP,
+    url: str,
+    limit: int,
+    *,
+    page_size: int | None = None,
+    order_by: Sequence[str] = (),
+    row_identity: Callable[[dict], tuple] | None = None,
+) -> Iterator[dict]:
+    """Read ordered offset pages or follow opaque continuations on the same route."""
+    if page_size is not None and (type(page_size) is not int or page_size < 1 or not order_by):
+        raise ValueError("Offset paging requires a positive page size and an entity key.")
+    base = url
     original = urlsplit(url)
     seen: set[str] = set()
-    for _ in range(limit):
+    previous: frozenset[tuple] | None = None
+    for index in range(limit):
+        if page_size is not None:
+            url = offset_url(base, order_by, page_size, index * page_size)
         target = urlsplit(url)
         if (target.scheme, target.netloc, target.path) != (
             original.scheme,
@@ -109,7 +135,12 @@ def page_rows(session: requests.Session | PopulationHTTP, url: str, limit: int) 
             if response.status_code == 401:
                 raise RequestFailure("HTTP 401: token expired or refused.", status=401)
             if response.status_code != 200:
-                raise RequestFailure(
+                error = (
+                    InitialUnpagedFailure
+                    if response.status_code == 500 and index == 0 and page_size is None
+                    else RequestFailure
+                )
+                raise error(
                     f"Entity-set request returned HTTP {response.status_code}.",
                     status=response.status_code,
                 )
@@ -134,12 +165,26 @@ def page_rows(session: requests.Session | PopulationHTTP, url: str, limit: int) 
             ]
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Expected a collection of OData entity records.")
-        yield from rows
-        if not links:
-            return
-        if len(links) != 1 or not isinstance(page[links[0]], str) or not page[links[0]].strip():
+        if links and (
+            len(links) != 1 or not isinstance(page[links[0]], str) or not page[links[0]].strip()
+        ):
             raise ValueError("Invalid OData collection continuation.")
-        url = join_service_url(url, page[links[0]])
+        if page_size is not None:
+            if not links and len(rows) > page_size:
+                raise ValueError("The service returned more rows than the requested page size.")
+            keys = frozenset(
+                row_identity(row) if row_identity else tuple(str(row.get(key)) for key in order_by)
+                for row in rows
+            )
+            if keys and keys == previous:
+                raise ValueError("The service repeated an offset page and may have ignored $skip.")
+            previous = keys
+        yield from rows
+        if links:
+            url = join_service_url(url, page[links[0]])
+            page_size = None
+        elif page_size is None or len(rows) < page_size:
+            return
     raise ValueError("Entity-set page limit reached before the last page.")
 
 
@@ -225,6 +270,66 @@ def identity(entity: dict, record: dict, *, legacy: bool) -> tuple:
     return tuple(
         encode_field(entity["properties"][key], record[key], legacy=legacy) for key in entity["key"]
     )
+
+
+class CollectionPaging:
+    """Apply paging options by entity-set name and record HTTP 500 fallbacks."""
+
+    def __init__(self, default: int | None, overrides: Sequence[str], on_server_error: str) -> None:
+        if default is not None and (type(default) is not int or default < 1):
+            raise ValueError("Page size must be a positive integer.")
+        if on_server_error not in ("fail", "retry-paged"):
+            raise ValueError("Server error mode must be fail or retry-paged.")
+        self.default = default
+        self.retry = on_server_error == "retry-paged"
+        self.overrides: list[tuple[re.Pattern[str], int]] = []
+        self.fallback_sets: set[str] = set()
+        for rule in overrides:
+            pattern, separator, size = rule.rpartition("=")
+            try:
+                if (
+                    not separator
+                    or not pattern
+                    or not re.fullmatch(r"[0-9]+", size)
+                    or int(size) < 1
+                ):
+                    raise ValueError
+                self.overrides.append((re.compile(pattern), int(size)))
+            except (ValueError, re.error):
+                raise ValueError(
+                    "Expected a valid REGEX=positive-integer page size override."
+                ) from None
+
+    def rows(
+        self,
+        session: requests.Session | PopulationHTTP,
+        url: str,
+        limit: int,
+        name: str,
+        entity: dict,
+        *,
+        legacy: bool,
+    ) -> Iterator[dict]:
+        """Start a set read and retry once with a size of 100 after an initial HTTP 500."""
+        size = next(
+            (value for pattern, value in reversed(self.overrides) if pattern.search(name)),
+            self.default,
+        )
+
+        def row_key(row: dict) -> tuple:
+            return identity(entity, row, legacy=legacy)
+
+        try:
+            yield from page_rows(
+                session, url, limit, page_size=size, order_by=entity["key"], row_identity=row_key
+            )
+        except InitialUnpagedFailure:
+            if not self.retry:
+                raise
+            self.fallback_sets.add(name)
+            yield from page_rows(
+                session, url, limit, page_size=100, order_by=entity["key"], row_identity=row_key
+            )
 
 
 @dataclass
@@ -343,6 +448,7 @@ def expanded_keys(
     limit: int,
     *,
     legacy: bool,
+    paging: CollectionPaging | None = None,
 ) -> tuple[dict[tuple, dict[str, object]], str, set[tuple]]:
     """Resolve a single relationship independently of every other expansion."""
     rows: dict[tuple, dict[str, object]] = {}
@@ -352,7 +458,12 @@ def expanded_keys(
     url = base + quote(plan.source_route, safe="") + "?" + urlencode({"$expand": plan.navigation})
     source = plan.dependent if plan.source_role == "dependent" else plan.principal
     seen: set[tuple] = set()
-    for row in page_rows(session, url, limit):
+    source_rows = (
+        paging.rows(session, url, limit, plan.source_route, source, legacy=legacy)
+        if paging
+        else page_rows(session, url, limit)
+    )
+    for row in source_rows:
         source_key = identity(source, row, legacy=legacy)
         if source_key in seen:
             raise ValueError("Expanded entity-set pages repeated a root record.")
@@ -379,6 +490,7 @@ def resolve_keys(
     *,
     legacy: bool,
     unresolved: list[dict] | None = None,
+    paging: CollectionPaging | None = None,
 ) -> tuple[dict[str, dict[tuple, dict[str, object]]], dict[str, set[tuple]]]:
     """Index foreign keys and discard a failed expansion as a unit in skip mode."""
     by_table: dict[str, dict[tuple, dict[str, object]]] = {}
@@ -387,7 +499,9 @@ def resolve_keys(
         table_name = plan.dependent["table"]
         table = by_table.setdefault(table_name, {})
         try:
-            rows, source_table, seen = expanded_keys(session, base, plan, limit, legacy=legacy)
+            rows, source_table, seen = expanded_keys(
+                session, base, plan, limit, legacy=legacy, paging=paging
+            )
             if source_table in observed and observed[source_table] != seen:
                 raise ValueError("Expanded queries returned different root entities.")
             for key, values in rows.items():
@@ -466,6 +580,7 @@ def load_set(
     references: dict[tuple, dict[str, object]],
     expected: set[tuple] | None,
     generated: set[str],
+    paging: CollectionPaging,
 ) -> int:
     """Load a set atomically inside the outer transaction."""
     db.execute("SAVEPOINT population_set")
@@ -473,7 +588,8 @@ def load_set(
         count = 0
         empty = dict.fromkeys(generated)
         seen = set()
-        for row in page_rows(http, base + quote(name, safe=""), page_limit):
+        url = base + quote(name, safe="")
+        for row in paging.rows(http, url, page_limit, name, entity, legacy=legacy):
             key = identity(entity, row, legacy=legacy)
             seen.add(key)
             inferred = {**empty, **references.get(key, {})}
@@ -497,6 +613,9 @@ def populate(
     *,
     token: str = "",
     page_limit: int = 1000,
+    page_size: int | None = None,
+    page_size_for: Sequence[str] = (),
+    on_server_error: str = "fail",
     request_options: RequestOptions | None = None,
     delay: float = 0,
     max_requests: int | None = None,
@@ -536,6 +655,7 @@ def populate(
         raise ValueError("The request delay must be a finite nonnegative number.")
     if on_error not in ("abort", "skip"):
         raise ValueError("The population error mode must be abort or skip.")
+    paging = CollectionPaging(page_size, page_size_for, on_server_error)
     try:
         include_patterns = [re.compile(pattern) for pattern in include]
         exclude_patterns = [re.compile(pattern) for pattern in exclude]
@@ -620,7 +740,13 @@ def populate(
                 db.execute("PRAGMA defer_foreign_keys = ON")
                 base = uri.removesuffix("$metadata")
                 inferred, observed = resolve_keys(
-                    http, base, plans, page_limit, legacy=legacy, unresolved=fallback
+                    http,
+                    base,
+                    plans,
+                    page_limit,
+                    legacy=legacy,
+                    unresolved=fallback,
+                    paging=paging,
                 )
                 for item in unresolved:
                     generated.setdefault(item["table"], set()).update(item["columns"])
@@ -638,6 +764,7 @@ def populate(
                             references=inferred.get(table, {}),
                             expected=observed.get(table),
                             generated=generated.get(table, set()),
+                            paging=paging,
                         )
                     except (RequestFailure, sqlite3.Error, ValueError, TypeError) as exc:
                         if (
@@ -664,6 +791,7 @@ def populate(
                 repairs=repairs,
                 unresolved_relationships=unresolved,
                 request_count=http.requests,
+                paging_fallback_sets=sorted(paging.fallback_sets),
             )
         publish_population(database, out, report, replace=replace)
     return sum(item["rows"] for item in loaded)
@@ -673,6 +801,20 @@ def add_population_arguments(parser: argparse.ArgumentParser) -> None:
     """Register population switches shared by populate and fetch."""
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--max-pages-per-set", type=int, default=1000)
+    parser.add_argument("--page-size", type=int, metavar="N", help="read ordered offset pages")
+    parser.add_argument(
+        "--page-size-for",
+        action="append",
+        default=[],
+        metavar="REGEX=N",
+        help="override page size for matching sets (repeatable)",
+    )
+    parser.add_argument(
+        "--on-server-error",
+        choices=("fail", "retry-paged"),
+        default="fail",
+        help="retry an initial unpaged HTTP 500 with a page size of 100",
+    )
     parser.add_argument("--delay", type=float, default=0)
     parser.add_argument("--max-requests", type=int)
     parser.add_argument("--on-error", choices=("abort", "skip"), default="abort")
@@ -696,6 +838,9 @@ def run_population(
             source,
             args.out,
             page_limit=args.max_pages_per_set,
+            page_size=args.page_size,
+            page_size_for=args.page_size_for,
+            on_server_error=args.on_server_error,
             request_options=options,
             delay=args.delay,
             max_requests=args.max_requests,

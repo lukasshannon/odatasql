@@ -95,6 +95,184 @@ def snapshot(tmp_path: Path) -> Path:
     )
 
 
+def offset_route(name: str, size: int, offset: int, key: str = "Id") -> str:
+    """Build the expected wire route for an ordered offset page."""
+    return f"/{name}?%24top={size}&%24skip={offset}&%24orderby={key}"
+
+
+def test_offset_paging_and_repeatable_cli_overrides(
+    wire: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes = {
+        offset_route("Parents", 2, 0): [ok({"Id": 1}, {"Id": 2})],
+        offset_route("Parents", 2, 2): [ok({"Id": 3})],
+        offset_route("Children", 1, 0): [ok({"Id": 4, "ParentId": 3})],
+        offset_route("Children", 1, 1): [ok()],
+    }
+    calls, _ = wire(METADATA, routes)
+    capture = snapshot(tmp_path)
+    database = tmp_path / "rows.sqlite"
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(
+        [
+            "populate",
+            str(capture),
+            "--out",
+            str(database),
+            "--token-stdin",
+            "--header",
+            f"X-Tenant:{TENANT}",
+            "--page-size",
+            "2",
+            "--page-size-for",
+            "Child=5",
+            "--page-size-for",
+            "^Children$=1",
+        ]
+    )
+    assert calls[2:] == list(routes)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT Id FROM Parent ORDER BY Id").fetchall() == [(1,), (2,), (3,)]
+        assert db.execute("SELECT Id, ParentId FROM Child").fetchall() == [(4, 3)]
+
+
+@pytest.mark.parametrize("budget", [None, 1])
+def test_initial_http_500_retries_paged_and_shares_the_request_budget(
+    wire: Callable, tmp_path: Path, budget: int | None
+) -> None:
+    routes = {
+        "/Parents": [(500, {"message": TOKEN}, {})],
+        offset_route("Parents", 100, 0): [ok({"Id": 1}, link="?cursor=2")],
+        "/Parents?cursor=2": [ok({"Id": 2})],
+        "/Children": [ok({"Id": 3, "ParentId": 2})],
+    }
+    calls, _ = wire(METADATA, routes)
+    capture = snapshot(tmp_path)
+    database = tmp_path / "rows.sqlite"
+    if budget:
+        with pytest.raises(RequestBudgetExceeded):
+            populate(
+                capture,
+                database,
+                request_options=options(),
+                max_requests=budget,
+                on_server_error="retry-paged",
+            )
+        assert calls[2:] == ["/Parents"]
+        assert not database.exists()
+    else:
+        assert (
+            populate(capture, database, request_options=options(), on_server_error="retry-paged")
+            == 3
+        )
+        assert calls[2:] == list(routes)
+        report = json.loads(database.with_suffix(".sqlite.report.json").read_bytes())
+        assert report["paging_fallback_sets"] == ["Parents"]
+        assert report["request_count"] == 4
+        assert TOKEN not in json.dumps(report)
+
+
+def test_repeated_offset_page_rolls_back_the_set(wire: Callable, tmp_path: Path) -> None:
+    calls, _ = wire(
+        METADATA,
+        {
+            offset_route("Parents", 2, 0): [ok({"Id": 1}, {"Id": 2})],
+            offset_route("Parents", 2, 2): [ok({"Id": 2}, {"Id": 1})],
+            "/Children": [ok({"Id": 3, "ParentId": None})],
+        },
+    )
+    database = tmp_path / "rows.sqlite"
+    assert (
+        populate(
+            snapshot(tmp_path),
+            database,
+            request_options=options(),
+            page_size_for=("Parents=2",),
+            on_error="skip",
+        )
+        == 1
+    )
+    assert calls[-1] == "/Children"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT Id FROM Parent").fetchall() == []
+
+
+def test_later_server_page_500_does_not_restart_the_set(wire: Callable, tmp_path: Path) -> None:
+    calls, _ = wire(
+        METADATA,
+        {
+            "/Parents": [ok({"Id": 1}, link="?cursor=2")],
+            "/Parents?cursor=2": [(500, {}, {})],
+        },
+    )
+    with pytest.raises(RequestFailure, match="500"):
+        populate(
+            snapshot(tmp_path),
+            tmp_path / "rows.sqlite",
+            request_options=options(),
+            on_server_error="retry-paged",
+        )
+    assert calls[2:] == ["/Parents", "/Parents?cursor=2"]
+
+
+def test_composite_key_paging_hands_off_to_a_server_continuation(
+    wire: Callable, tmp_path: Path
+) -> None:
+    metadata = METADATA.replace(
+        '<EntityType Name="Child"><Key><PropertyRef Name="Id"/></Key>',
+        '<EntityType Name="Child"><Key><PropertyRef Name="Id"/>'
+        '<PropertyRef Name="Group"/></Key>'
+        '<Property Name="Group" Type="Edm.Int32" Nullable="false"/>',
+    )
+    routes = {
+        offset_route("Children", 1, 0, "Id%2CGroup"): [ok({"Id": 1, "Group": 1, "ParentId": None})],
+        offset_route("Children", 1, 1, "Id%2CGroup"): [
+            ok({"Id": 1, "Group": 2, "ParentId": None}, link="?cursor=remaining")
+        ],
+        "/Children?cursor=remaining": [ok({"Id": 2, "Group": 1, "ParentId": None})],
+    }
+    calls, _ = wire(metadata, routes)
+    assert (
+        populate(
+            snapshot(tmp_path),
+            tmp_path / "rows.sqlite",
+            request_options=options(),
+            page_size=1,
+            include=("Children",),
+        )
+        == 3
+    )
+    assert calls[2:] == list(routes)
+
+
+def test_failed_paged_fallback_is_reported_before_skipping_set(
+    wire: Callable, tmp_path: Path
+) -> None:
+    calls, _ = wire(
+        METADATA,
+        {
+            "/Parents": [(500, {}, {})],
+            offset_route("Parents", 100, 0): [(500, {}, {})],
+            "/Children": [ok({"Id": 1, "ParentId": None})],
+        },
+    )
+    database = tmp_path / "rows.sqlite"
+    assert (
+        populate(
+            snapshot(tmp_path),
+            database,
+            request_options=options(),
+            on_error="skip",
+            on_server_error="retry-paged",
+        )
+        == 1
+    )
+    report = json.loads(database.with_suffix(".sqlite.report.json").read_bytes())
+    assert report["paging_fallback_sets"] == ["Parents"]
+    assert report["skipped_sets"][0]["http_status"] == 500
+    assert calls[2:] == ["/Parents", offset_route("Parents", 100, 0), "/Children"]
+
+
 def test_fetch_with_one_prompt_and_report(
     wire: Callable,
     tmp_path: Path,
