@@ -37,6 +37,9 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
         help="project a property of an open entity or complex type using its EDM type (repeatable)",
     )
     parser.add_argument("--out", type=Path, default=Path("build/sqlite"))
+    parser.add_argument(
+        "--strict", action="store_true", help="require SQLite enforcement for covered features"
+    )
     args = parser.parse_args(argv)
     try:
         report = compile_recipe(
@@ -46,6 +49,7 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
             metadata_uri=args.metadata_uri,
             references_from_files=args.reference,
             open_properties=args.open_property,
+            strict=args.strict,
         )
     except (OSError, KeyError, ValueError, ET.ParseError, sqlite3.Error) as exc:
         parser.exit(1, f"Compilation failed: {exc}\n")

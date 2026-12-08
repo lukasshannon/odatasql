@@ -572,9 +572,9 @@
       "loader_required": 2,
       "mapped": 12,
       "metadata_only": 1,
-      "sqlite_enforced": 14,
+      "sqlite_enforced": 15,
       "unavailable": 1,
-      "unclassified": 4
+      "unclassified": 3
     },
     "features": [
       {
@@ -928,8 +928,8 @@
         "kind": "facet",
         "feature": "Nullable",
         "value": "false",
-        "status": "unclassified",
-        "reason": "No classified scalar storage rule for this facet."
+        "status": "sqlite_enforced",
+        "reason": "SQLite requires the target key where the navigation applies."
       },
       {
         "target": "Example.Purchase/Item",

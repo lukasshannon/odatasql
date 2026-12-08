@@ -92,6 +92,7 @@ def compile_recipe(
     metadata_uri: str | None = None,
     references_from_files: Sequence[Sequence[str]] = (),
     open_properties: Sequence[tuple[str, str, str]] = (),
+    strict: bool = False,
 ) -> MappingReport:
     """Compile a local document or verified capture and publish all four recipe files."""
     directory = metadata.is_dir()
@@ -150,7 +151,9 @@ def compile_recipe(
         if companion is None:
             raise
         raise ValueError(f"While reconciling {index} with the metadata: {exc}") from exc
-    sql, report = compile_model(model, relations, open_properties=open_properties, choices=choices)
+    sql, report = compile_model(
+        model, relations, open_properties=open_properties, choices=choices, strict=strict
+    )
     # Capture inventories cover only the service's entry EDMX, even when the
     # caller supplies additional referenced documents during offline compilation.
     entry = model.documents.get(metadata_uri)

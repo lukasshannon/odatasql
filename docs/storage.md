@@ -6,6 +6,16 @@ The compiler writes a `coverage` section in `mapping.json` and shows the same en
 
 An unclassified entry identifies a rule the coverage report has yet to classify. Status counts describe the listed features.
 
+### Strict compilation
+
+```sh
+odatasql compile model.edmx --strict --out build/recipe
+```
+
+Use `--strict` to require SQLite enforcement for the requirements in the coverage report. The compiler exits with the exact declaration path and reason for each covered gap, including codec requirements, loader or application obligations, missing metadata, and unclassified declarations. Storage mappings and descriptive metadata can pass without a separate constraint. The compiler checks coverage before publishing, so a rejected compile leaves the existing recipe in place.
+
+Strict mode uses the current coverage inventory. Classification of additional declarations and facets is still tracked in the backlog. The Python entry point is `compile_recipe(metadata, out, strict=True)`. [Coverage backlog](../TODO.md#schema-fidelity)
+
 ## Alternate keys
 
 The Core vocabulary defines two record types for an alternate key. `AlternateKey` describes the key, and each `PropertyRef` names one member. The enclosing expression supplies an omitted type. For an explicit type, the compiler resolves its name in the annotation document and checks its complex-type ancestry. If it cannot verify a record type, `mapping.json` gives the reason under `status: application` and the recipe omits the unique constraint for that key. [OASIS CSDL record expressions](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_Record)

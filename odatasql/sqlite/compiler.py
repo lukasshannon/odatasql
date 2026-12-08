@@ -57,6 +57,7 @@ from odatasql.sqlite.storage.structured import (
     expand_properties,
     resolve_key_property,
 )
+from odatasql.sqlite.strict import require_strict_coverage
 
 from ..csdl import VALUE_FACETS, Key
 from . import MappingReport
@@ -983,6 +984,7 @@ def compile_model(
     *,
     open_properties: Iterable[tuple[str, str, str]] = (),
     choices: dict | None = None,
+    strict: bool = False,
 ) -> tuple[str, MappingReport]:
     """Compile a resolved model into verified SQLite DDL and its logical-to-physical mapping."""
     for owner, declaration in model.elements.items():
@@ -1342,4 +1344,6 @@ def compile_model(
             for path, targets in path_targets.items()
         }
     report["coverage"] = feature_coverage(model, report, declaration_targets, coverage_columns)
+    if strict:
+        require_strict_coverage(model, report)
     return sql, report

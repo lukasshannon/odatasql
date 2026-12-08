@@ -156,7 +156,7 @@ footer {
 </ul></details>
 <details id="feature-coverage"><summary>Per-feature coverage</summary>
 <p>Mapped storage identifies a destination. Enforcement is reported separately.</p>
-<details><summary>Enforced by SQLite (14)</summary><ul>
+<details><summary>Enforced by SQLite (15)</summary><ul>
 <li><code>Example.Item/Amount</code> · <code>Precision</code> = <code>12</code> · SQLite checks the decimal precision or scale. · <a href="#t3-c1"><code>Item.Amount · TEXT</code></a></li>
 <li><code>Example.Item/Amount</code> · <code>Scale</code> = <code>3</code> · SQLite checks the decimal precision or scale. · <a href="#t3-c1"><code>Item.Amount · TEXT</code></a></li>
 <li><code>Example.Item/State</code> · <code>DefaultValue</code> = <code>Open</code> · The stored columns declare a SQL default. · <a href="#t0-c3"><code>@enum/Example.State.is_canonical</code></a>, <a href="#t0-c1"><code>@enum/Example.State.name</code></a>, <a href="#t0-c2"><code>@enum/Example.State.value</code></a>, <a href="#t3-c2"><code>Item.State · INTEGER</code></a></li>
@@ -164,6 +164,7 @@ footer {
 <li><code>Example.Purchase</code> · <code>key</code> · SQLite checks the primary key of each stored row. · <a href="#t5-c2"><code>Purchase.@set · TEXT</code></a>, <a href="#t5-c0"><code>Purchase.Id · INTEGER</code></a></li>
 <li><code>Example.Purchase.Item</code> · <code>referential_integrity</code> · Declared · The generated foreign keys verify related rows. · <a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></li>
 <li><code>Example.Purchase/Id</code> · <code>Nullable</code> = <code>false</code> · SQLite rejects null for each applicable stored value. · <a href="#t5-c0"><code>Purchase.Id · INTEGER</code></a></li>
+<li><code>Example.Purchase/Item</code> · <code>Nullable</code> = <code>false</code> · SQLite requires the target key where the navigation applies. · <a href="#t3-c0"><code>Item.Id · TEXT</code></a>, <a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></li>
 <li><code>Example.Purchase/ItemId</code> · <code>Nullable</code> = <code>false</code> · SQLite rejects null for each applicable stored value. · <a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></li>
 <li><code>Example.Record</code> · <code>key</code> · SQLite checks the primary key of each stored row. · <a href="#t6-c0"><code>Record.Id · TEXT</code></a></li>
 <li><code>Example.Record/Id</code> · <code>MaxLength</code> = <code>40</code> · SQLite checks character or byte length. · <a href="#t3-c0"><code>Item.Id · TEXT</code></a>, <a href="#t6-c0"><code>Record.Id · TEXT</code></a></li>
@@ -182,10 +183,9 @@ footer {
 <details><summary>Missing input (1)</summary><ul>
 <li><code>https://metadata.invalid/core.xml</code> · <code>Org.OData.Core.V1</code> · The referenced metadata was unavailable.</li>
 </ul></details>
-<details><summary>Unclassified (4)</summary><ul>
+<details><summary>Unclassified (3)</summary><ul>
 <li><code>Example.Item/Purchases</code> · <code>Partner</code> = <code>Item</code> · No classified scalar storage rule for this facet. · <a href="#t3-c0"><code>Item.Id · TEXT</code></a>, <a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></li>
 <li><code>Example.Item/Tags</code> · <code>Nullable</code> = <code>false</code> · Collection and item nullability depend on the metadata version. · <a href="#t4"><code>Item__Tags</code></a>, <a href="#t4-c1"><code>Item__Tags.ordinal · INTEGER</code></a>, <a href="#t4-c0"><code>Item__Tags.owner__Id · TEXT</code></a>, <a href="#t4-c2"><code>Item__Tags.value · TEXT</code></a></li>
-<li><code>Example.Purchase/Item</code> · <code>Nullable</code> = <code>false</code> · No classified scalar storage rule for this facet. · <a href="#t3-c0"><code>Item.Id · TEXT</code></a>, <a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></li>
 <li><code>Example.Purchase/Item</code> · <code>Partner</code> = <code>Purchases</code> · No classified scalar storage rule for this facet. · <a href="#t3-c0"><code>Item.Id · TEXT</code></a>, <a href="#t5-c1"><code>Purchase.ItemId · TEXT</code></a></li>
 </ul></details>
 <details><summary>Mapped storage (12)</summary><ul>

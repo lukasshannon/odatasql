@@ -36,7 +36,7 @@ The [example index](examples/README.md) identifies live and offline models. ODat
 
 ## After the V1 checkpoint
 
-- Extend the per-feature coverage report before adding strict enforcement. Use the report's unclassified entries to identify declarations that still need rule-specific evidence.
+- Use strict compilation and the report's unclassified entries to identify declarations that still need rule-specific evidence.
 - For subtype cascades, benchmark deep hierarchies and high fan-out before changing the snapshot layout. Keep the rollback, cycle, keyless-root and repeated-key cases in `tests/relationships/test_subtype_partners.py` as regression coverage.
 
 ## Resume notes for the next review
@@ -107,7 +107,8 @@ An earlier review aligned namespace resolution in capture and compilation. `odat
 - [ ] **Path-specific set enforcement.** Enforce the most specific matching binding for each stored row, including subtype and containment context. Extend the existing complex-navigation storage to partner paths crossing collection items or subtype casts.
 
 - [x] **Keyless singleton targets.** Store a loader-supplied local identity for OData 4.01 singleton and single-valued navigation targets without a declared key, including joined inheritance. Enforce the declared key requirement for entity sets. [CSDL keys](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_Key)
-- [ ] **Per-feature coverage and strict mode.** The initial report in `mapping.json` and `schema.html` records storage targets, SQLite and codec checks, inferred relationships, caller obligations, missing inputs, and unclassified rules. Extend classification to remaining declarations and add a strict mode that reports the source paths whose enforcement requirements are unmet.
+- [x] **Strict mode.** Compile with `--strict` to reject covered enforcement gaps and list each source declaration path and reason before publishing a recipe.
+- [ ] **Complete per-feature coverage.** Extend the report's classification to remaining declarations and facets. Use exact source paths and generated enforcement evidence.
 - [x] **External CSDL type references.** The offline compiler resolves document-local aliases, relative references, and cyclic document graphs, and records the input hashes. See [external schema documents](docs/external-schemas.md#compile-with-external-schema-documents).
 - [x] **External annotation groups.** Resolve `IncludeAnnotations` filters on out-of-line groups and identify the source of alternate-key constraints in the mapping report.
 - [x] **Directly self-recursive complex collections.** Store each item with typed members, an owner-scoped node key, a parent reference and a sibling ordinal. Verify reconstruction, null items and cascading deletes.

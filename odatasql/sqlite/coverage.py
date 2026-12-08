@@ -50,6 +50,9 @@ def facet_status(
     if name == "Nullable" and value in ("false", "0"):
         if all(field.required or field.conditional_required for field in evidence):
             return "sqlite_enforced", "SQLite rejects null for each applicable stored value."
+    if name == "Nullable" and value in ("true", "1"):
+        if all(not field.required and not field.conditional_required for field in evidence):
+            return "sqlite_enforced", "The stored columns permit null where other rules allow it."
     if name == "DefaultValue":
         if all(field.default for field in evidence):
             return "sqlite_enforced", "The stored columns declare a SQL default."
@@ -166,6 +169,13 @@ def feature_coverage(
     """Build an additive coverage inventory from the parsed model and emitted storage rules."""
     features: list[dict] = []
     collections = {item["collection_table"]: item for item in report.get("collections", ())}
+    required_references = {
+        path
+        for relation in report["relationships"]
+        if relation.get("sql_columns") and relation["multiplicities"][0] == "1"
+        for path, role in relation["navigation_sources"].items()
+        if role == "dependent"
+    }
     for owner, element in model.elements.items():
         if entity := report["entities"].get(owner):
             table = entity["table"]
@@ -245,6 +255,16 @@ def feature_coverage(
                     status, reason = (
                         "unclassified",
                         "Collection and item nullability depend on the metadata version.",
+                    )
+                elif (
+                    kind == "NavigationProperty"
+                    and facet == "Nullable"
+                    and value in ("false", "0")
+                    and f'{owner}.{node.attrib["Name"]}' in required_references
+                ):
+                    status, reason = (
+                        "sqlite_enforced",
+                        "SQLite requires the target key where the navigation applies.",
                     )
                 else:
                     effective = (
