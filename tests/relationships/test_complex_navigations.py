@@ -428,6 +428,107 @@ def test_cast_on_collection_owner_is_rechecked_after_owner_type_change() -> None
             )
 
 
+@pytest.mark.parametrize("owner_collection", [False, True])
+@pytest.mark.parametrize("branch_collection", [False, True])
+def test_binding_through_a_property_declared_on_a_complex_subtype(
+    owner_collection: bool, branch_collection: bool
+) -> None:
+    details_type = "Collection(S.Descriptor)" if owner_collection else "S.Descriptor"
+    branch_type = "Collection(S.References)" if branch_collection else "S.References"
+    model = catalog(
+        '<NavigationProperty Name="Label" Type="S.Label" Nullable="false"/>',
+        properties=f'<Property Name="Details" Type="{details_type}" Nullable="false"/>',
+        container=f"""
+        <ComplexType Name="Descriptor"/>
+        <ComplexType Name="WithLabels" BaseType="S.Descriptor">
+          <Property Name="Branch" Type="{branch_type}"/>
+        </ComplexType>
+        <ComplexType Name="Priority" BaseType="S.WithLabels"/>
+        <EntityContainer Name="Service">
+          <EntitySet Name="Items" EntityType="S.Item">
+            <NavigationPropertyBinding Path="Details/S.WithLabels/Branch/Label" Target="Ordinary"/>
+            <NavigationPropertyBinding Path="Details/S.Priority/Branch/Label" Target="Preferred"/>
+          </EntitySet>
+          <EntitySet Name="Ordinary" EntityType="S.Label"/>
+          <EntitySet Name="Preferred" EntityType="S.Label"/>
+        </EntityContainer>""",
+    )
+    sql, report = compile_model(model, model.relationships())
+    (details,) = [
+        value for value in report["structured_properties"] if "subtype_properties" in value
+    ]
+    (branch,) = details["subtype_properties"]
+    assert branch["declaring_type"] == "Catalog.WithLabels"
+    assert branch["path"].endswith("/Catalog.WithLabels/Branch")
+    assert {entry["declared_path"] for entry in report["path_binding_enforcement"]} == {
+        "Details/S.WithLabels/Branch/Label",
+        "Details/S.Priority/Branch/Label",
+    }
+    assert any(
+        entry["target"] == "Catalog.WithLabels/Branch" and entry["status"] == "mapped"
+        for entry in report["coverage"]["features"]
+    )
+    (location,) = report["complex_navigations"]["Catalog.References.Label"]["locations"]
+
+    def child_row(layout: dict, owner: dict) -> dict:
+        row = {
+            source: owner[parent] for source, parent in layout["owner_reference"] if parent in owner
+        }
+        row[layout["position"]] = 0
+        return row
+
+    label = report["entities"]["Catalog.Label"]
+    ordinary = {label["set_column"]: "Catalog.Service/Ordinary", "Name": "Shared", "Region": 1}
+    preferred = {**ordinary, label["set_column"]: "Catalog.Service/Preferred"}
+
+    def write(db: sqlite3.Connection, key: int, typ: str | None, target: dict | None) -> None:
+        owner: dict = {"Id": key}
+        if owner_collection:
+            insert(db, "Item", owner)
+            owner = child_row(report["collections"][0], owner)
+        owner[details["type_column"]] = typ
+        if branch_collection:
+            insert(db, details["owner_table"], owner)
+            if target is None:
+                return
+            owner = child_row(report["collections"][-1], owner)
+        if target is not None:
+            if presence := location.get("presence_column"):
+                owner[presence] = 1
+            owner.update({child: target[parent] for child, parent in location["sql_columns"]})
+        insert(db, location["owner_table"], owner)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(sql)
+        html = schema_html(db, model, report)
+        assert "Available on Catalog.WithLabels and its subtypes." in html
+        with db:
+            insert(db, label["table"], ordinary)
+            insert(db, label["table"], preferred)
+            write(db, 1, "Catalog.WithLabels", ordinary)
+            write(db, 2, "Catalog.Priority", preferred)
+            write(db, 3, None, None)
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            write(db, 4, "Catalog.Priority", ordinary)
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            write(db, 5, "Catalog.WithLabels", preferred)
+        with (
+            pytest.raises(
+                sqlite3.IntegrityError, match="FOREIGN KEY" if branch_collection else "CHECK"
+            ),
+            db,
+        ):
+            write(db, 6, None, ordinary)
+        with pytest.raises(sqlite3.IntegrityError), db:
+            marker = q(details["type_column"])
+            db.execute(
+                f"UPDATE {q(details['owner_table'])} SET {marker} = NULL WHERE {marker} = ?",
+                ("Catalog.Priority",),
+            )
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_ordinary_and_containment_navigations_share_a_target_type() -> None:
     fields = (
         '<NavigationProperty Name="Owned" Type="Collection(S.Label)" ContainsTarget="true"/>'

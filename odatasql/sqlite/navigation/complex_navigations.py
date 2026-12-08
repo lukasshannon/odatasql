@@ -9,10 +9,9 @@ from typing import TYPE_CHECKING
 
 from odatasql.schema.namespaces import edm_children
 from odatasql.sqlite.model import End, Model, Relation, multiplicity, navigation_fields
-from odatasql.sqlite.storage.columns import literal, q
 from odatasql.sqlite.storage.identifiers import SqlNames
 from odatasql.sqlite.storage.resources import SET_COLUMN
-from odatasql.sqlite.storage.structured import runtime_type_column
+from odatasql.sqlite.storage.structured import subtype_presence
 
 if TYPE_CHECKING:
     from odatasql.sqlite.compiler import Table
@@ -168,17 +167,6 @@ def named_set_pairs(
                     yield label, role, origin, target
 
 
-def derived_presence(model: Model, owner: Table, path: str, typ: str) -> str:
-    """Compute presence for navigations that only exist on a derived complex value."""
-    marker = runtime_type_column(model, owner, path)
-    name = f"{path}/{typ}/@present"
-    if name not in owner.comparison_columns:
-        types = sorted(model.with_subtypes((typ,)))
-        expression = f"COALESCE({q(marker)} IN ({', '.join(map(literal, types))}), 0)"
-        owner.comparison_columns[name] = f"{q(name)} INTEGER AS ({expression}) VIRTUAL"
-    return name
-
-
 def locations(
     model: Model,
     tables: dict[str, Table],
@@ -207,7 +195,7 @@ def locations(
                 key_names.index(scopes[parent.name])
             ]
     cast_members = {
-        (rule.source.member_path, rule.source.navigation)
+        (rule.source.storage_path, rule.source.navigation)
         for rule in rules
         if not rule.source.containment and rule.source.complex_types
     }
@@ -236,7 +224,7 @@ def locations(
                         # Keep distinct navigation declarations on sibling subtypes separate.
                         name = base + "/" + name
                         member = path + "/" + name
-                        guard = derived_presence(model, owner, path, base)
+                        guard = subtype_presence(model, owner, path, base)
                     if "Type" not in nav.attrib:
                         raise ValueError(
                             f"{base}.{name}: complex navigation requires an entity type"

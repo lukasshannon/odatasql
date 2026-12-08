@@ -104,7 +104,9 @@ class Table:
     def relationship_column_names(self) -> SqlNames:
         # Relationship mapping begins after structured properties have been expanded.
         """Reserve names already used by structural paths and physical columns before adding navigations."""
-        return SqlNames(chain(self.structural_paths, self.column_names.values()))
+        return SqlNames(
+            chain(self.structural_paths, self.column_names.values(), self.comparison_columns)
+        )
 
 
 def allocate_column_names(properties: Mapping[str, str]) -> dict[str, str]:
@@ -1016,6 +1018,23 @@ def compile_model(
     exclusive_subtypes, memberships = configure_storage_keys(
         model, tables, containers, shared.keys() | singleton_scopes.keys() | scoped, table_names
     )
+    resolved_bindings: list[ResolvedBinding] = []
+    bindings = direct_set_bindings(model, containers, relations, resolved_bindings)
+    subtype_members: dict[str, dict[str, dict[tuple[str, str], Element]]] = {}
+    for resolved in resolved_bindings:
+        source = resolved.source
+        if source.containment or not source.subtype_properties:
+            continue
+        root_property = source.storage_path.split("/", 1)[0]
+        root_type = next(
+            owner
+            for owner in model.lineage(source.source_types[0])
+            if root_property in tables[owner].props
+        )
+        for path, owner, prop in source.subtype_properties:
+            subtype_members.setdefault(root_type, {}).setdefault(path, {})[
+                owner, prop.attrib["Name"]
+            ] = prop
     collections: list[Table] = []
     structured: list[dict] = []
     for entity, table in tables.items():
@@ -1028,11 +1047,10 @@ def compile_model(
             tags,
             nested_order=nested_order,
             path_tags=nested_order.get(entity),
+            subtype_members=subtype_members.get(entity),
         )
         table.structural_paths.difference_update((SET_COLUMN, LOCAL_ID))
     constrain_inherited_key_values(model, tables)
-    resolved_bindings: list[ResolvedBinding] = []
-    bindings = direct_set_bindings(model, containers, relations, resolved_bindings)
     has_complex_navigations = any(
         declaration.tag.endswith("}ComplexType")
         and edm_child(declaration, "NavigationProperty") is not None

@@ -24,11 +24,8 @@ class Endpoint:
     source_types: tuple[str, ...]
     entity_path: bool
     complex_types: tuple[tuple[str, str], ...]
-
-    @property
-    def member_path(self) -> str:
-        """Return the path shared by bindings that differ only by casts."""
-        return "/".join(segment for segment in self.path.split("/") if "." not in segment)
+    storage_path: str
+    subtype_properties: tuple[tuple[str, str, Element], ...]
 
 
 @dataclass(frozen=True)
@@ -170,7 +167,9 @@ class BindingPaths:
         containment = []
         entity_path = True
         complex_types: dict[str, str] = {}
-        member_path: list[str] = []
+        storage_segments: list[str] = []
+        declared_complex: str | None = None
+        subtype_properties: list[tuple[str, str, Element]] = []
         if not containment_target and "." in segments[0]:
             prefix = self.implicit_containment(start, self.model.resolve(segments[0]), context)
             segments = (*prefix, *segments)
@@ -182,14 +181,22 @@ class BindingPaths:
                     raise ValueError(f"{context}: trailing type cast is not allowed here")
                 canonical.append(typ)
                 if kind == "ComplexType":
-                    complex_types["/".join(member_path)] = typ
+                    complex_types["/".join(storage_segments)] = typ
                 elif navigation is None:
                     owners[-1] = typ
                 continue
 
             owner, member = self.member(typ, kind, segment, context)
             canonical.append(segment)
-            member_path.append(segment)
+            if (
+                declared_complex is not None
+                and kind == "ComplexType"
+                and member.tag.endswith("}Property")
+                and owner not in self.model.lineage(declared_complex, "ComplexType")
+            ):
+                subtype_properties.append(("/".join(storage_segments), owner, member))
+                storage_segments.append(owner)
+            storage_segments.append(segment)
             raw = member.attrib["Type"]
             typ = self.model.resolve(raw.removeprefix("Collection(").removesuffix(")"))
             if containment_target and not last and raw.startswith("Collection("):
@@ -204,7 +211,8 @@ class BindingPaths:
                         f"{context}: unknown navigation property at structural member {owner}.{segment}"
                     )
                 kind = "ComplexType"
-                complex_types["/".join(member_path)] = typ
+                declared_complex = typ
+                complex_types["/".join(storage_segments)] = typ
                 navigation = None
                 continue
 
@@ -236,6 +244,8 @@ class BindingPaths:
             tuple(owners),
             entity_path,
             tuple(complex_types.items()),
+            "/".join(storage_segments),
+            tuple(subtype_properties),
         )
 
 

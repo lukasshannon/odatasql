@@ -304,7 +304,7 @@ def enforce_path_bindings(
             for location in complex_navigations[endpoint.navigation]:
                 assert location.binding_source is not None
                 typ, source_path = location.binding_source
-                if source_path == endpoint.member_path and (
+                if source_path == endpoint.storage_path and (
                     typ in ancestry[endpoint.source_types[0]]
                     or endpoint.source_types[0] in ancestry[typ]
                 ):

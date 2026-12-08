@@ -374,6 +374,30 @@ class PropertyMappings:
                     declaration_path=f"{base}/{name}",
                 )
 
+        subtype_properties = {
+            (member["declaring_type"], member["name"], member["path"])
+            for table in tables
+            for member in self.structured_values.get((table, path), {}).get(
+                "subtype_properties", ()
+            )
+        }
+        for owner, name, member_path in sorted(subtype_properties):
+            member = next(
+                prop
+                for prop in edm_children(self.model.elements[owner], "Property")
+                if prop.attrib["Name"] == name
+            )
+            self.used_complex.add(owner)
+            yield from self.structural(
+                f"{prefix}/{owner}/{name}",
+                member.attrib["Type"],
+                tables,
+                member_path,
+                note=self.property_note(owner, name, f"Available on {owner} and its subtypes."),
+                facets=property_facets(self.model, member),
+                declaration_path=f"{owner}/{name}",
+            )
+
         yield from self.projected_rows(tables, path, prefix + "/")
 
     def property_note(self, owner: str, name: str, note: str = "") -> str:

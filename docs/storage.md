@@ -75,7 +75,9 @@ The compiler validates navigation bindings on sets and singletons even when each
 
 SQLite also checks casts through stored complex properties and nonrecursive complex collections. For a source cast, `structured_properties` lists the `type_column` and the qualified values allowed in it. Write the value's runtime type there, using the type from the OData payload. NULL uses the property's declared type when that type is concrete. A present value of an abstract type requires a concrete subtype. Each collection item can have its own runtime type. A navigation declared on a complex subtype is available only while the value has that subtype or one of its descendants. Target casts use the referenced entity's stored subtype rows.
 
-The coverage report identifies bindings still left to the loader. These include casts through structural members declared only on a complex subtype, subtype-only navigations with explicit referential constraints, paths combining complex values and containment, recursive path repetitions, contained destinations, and inherited resource views sharing an origin.
+When a binding traverses a structural property declared on a complex subtype, the compiler stores that property at a path qualified by its declaring type. The enclosing value's `subtype_properties` entries in `mapping.json` identify these paths. SQLite checks that inline values and collection rows exist only on the applicable subtype. The same binding can narrow the target set further for descendants of that subtype.
+
+The coverage report identifies bindings still left to the loader. These include subtype-only navigations with explicit referential constraints, paths combining complex values and containment, recursive path repetitions, contained destinations, and inherited resource views sharing an origin.
 
 ## SQLite representation
 

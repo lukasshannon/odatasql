@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from copy import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NotRequired, TypedDict
@@ -20,6 +20,18 @@ if TYPE_CHECKING:
     from odatasql.sqlite.storage.identifiers import SqlNames
 
 
+class SubtypeProperty(TypedDict):
+    """A stored property that applies only to one branch of a complex hierarchy."""
+
+    declaring_type: str
+    name: str
+    path: str
+    presence_column: str
+
+
+SubtypeMembers = Mapping[str, Mapping[tuple[str, str], Element]]
+
+
 class StructuredValue(TypedDict):
     """Physical owner and optional presence marker for a complex or point property."""
 
@@ -33,6 +45,7 @@ class StructuredValue(TypedDict):
     type_column: NotRequired[str]
     type_values: NotRequired[list[str]]
     default_type: NotRequired[str | None]
+    subtype_properties: NotRequired[list[SubtypeProperty]]
 
 
 @dataclass(frozen=True)
@@ -44,14 +57,16 @@ class ComplexNode:
     members: tuple[str, ...]
 
 
-def runtime_type_column(model: Model, table: Table, path: str) -> str:
+def runtime_type_column(
+    model: Model, table: Table, path: str, claim: Callable[[str], str] | None = None
+) -> str:
     """Add a discriminator for a complex occurrence that is used in a binding cast."""
     value = next(value for value in table.structured_values if value["property"] == path)
     if "type_column" in value:
         return value["type_column"]
     node = table.complex_nodes[path]
     key = path + "/@type"
-    column = table.relationship_column_names.claim(key)
+    column = (claim or table.relationship_column_names.claim)(key)
     abstract = model.elements[node.type_name].get("Abstract") in ("true", "1")
     values = sorted(
         typ
@@ -75,6 +90,21 @@ def runtime_type_column(model: Model, table: Table, path: str) -> str:
     value["type_values"] = values
     value["default_type"] = None if abstract else node.type_name
     return column
+
+
+def subtype_presence(
+    model: Model, table: Table, path: str, typ: str, claim: Callable[[str], str] | None = None
+) -> str:
+    """Compute presence for a member that only exists on a derived complex value."""
+    marker = runtime_type_column(model, table, path, claim)
+    name = f"{path}/{typ}/@present"
+    if name not in table.comparison_names:
+        physical = (claim or table.relationship_column_names.claim)(name)
+        table.comparison_names[name] = physical
+        types = sorted(model.with_subtypes((typ,)))
+        expression = f"COALESCE({q(marker)} IN ({', '.join(map(literal, types))}), 0)"
+        table.comparison_columns[physical] = f"{q(physical)} INTEGER AS ({expression}) VIRTUAL"
+    return table.comparison_names[name]
 
 
 def members_of(model: Model, qualified: str) -> Iterator[Element]:
@@ -266,6 +296,7 @@ def expand_properties(
     *,
     nested_order: dict[str, dict[str, CollectionTags]],
     path_tags: Mapping[str, CollectionTags] | None = None,
+    subtype_members: SubtypeMembers | None = None,
     open_properties: dict[str, Element] | None = None,
     parent_path: str = "",
     parent_guard: str | None = None,
@@ -274,6 +305,7 @@ def expand_properties(
     """Expand declared fields, or append projections and return complex instances introduced by each one."""
     introduced: dict[str, list[tuple[Table, str, ComplexNode]]] = {}
     occurrence_order = dict(path_tags or {})
+    derived = subtype_members or {}
     original_names = table.column_names.copy()
     if open_properties is None:
         original = table.props
@@ -374,6 +406,15 @@ def expand_properties(
                     for target, rules in occurrence_order.items()
                     if target.startswith(path + "/")
                 },
+                subtype_members=(
+                    {
+                        "value" + target.removeprefix(path): members
+                        for target, members in derived.items()
+                        if target == path or target.startswith(path + "/")
+                    }
+                    if not recursive_members
+                    else None
+                ),
                 new_complex_nodes=new_complex_nodes,
             )
             if recursive_members:
@@ -465,6 +506,20 @@ def expand_properties(
                 node = table.complex_nodes[path] = ComplexNode(
                     qualified, guard, tuple(member_names)
                 )
+                for (owner, name), member in sorted(derived.get(path, {}).items()):
+                    member_path = f"{path}/{owner}/{name}"
+                    member_guard = subtype_presence(model, table, path, owner, allocate)
+                    value_mapping.setdefault("subtype_properties", []).append(
+                        {
+                            "declaring_type": owner,
+                            "name": name,
+                            "path": member_path,
+                            "presence_column": member_guard,
+                        }
+                    )
+                    # This branch is selected by a finite binding path. Track ordinary
+                    # recursion afresh inside its declared value.
+                    walk(member_path, member, member_guard)
                 if new_complex_nodes is not None:
                     new_complex_nodes.append((table, path, node))
             if point_type is not None and value_mapping["srid"] == "variable":
