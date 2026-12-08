@@ -12,7 +12,15 @@ Review `mapping.json` for inferred relationships and rules the loader must enfor
 
 ## Install
 
-Install Python 3.12 or later and Git. SQLite 3.38 or later is required. Check the version used by Python with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. The separate SQLite CLI is useful for running the sample queries.
+Use Python 3.12 or later with SQLite 3.38 or later. Check the SQLite version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
+
+Install the public v1.1.0 wheel directly from GitHub. The URL pins the SHA-256 digest of the tested wheel.
+
+```sh
+python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.1.0/odatasql-1.1.0-py3-none-any.whl#sha256=c7af823ae3204a35b0bb982323d9a842ffb15f8e9c7a274b36b5cc4aef42e230"
+```
+
+### Install from source
 
 ```sh
 git clone https://github.com/lukasshannon/odatasql.git
@@ -20,7 +28,7 @@ cd odatasql
 python -m venv .venv
 ```
 
-Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Run `python -m pip install .`. You can also install the wheel attached to the GitHub release with `python -m pip install PATH_TO_RELEASE_WHEEL`.
+Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Then run `python -m pip install .`. The separate SQLite CLI is useful for running the sample queries.
 
 ## Quick start
 
