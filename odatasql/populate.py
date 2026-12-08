@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sqlite3
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -37,6 +38,13 @@ from odatasql.http import (
     preserve_request_settings,
     read_request_options,
 )
+from odatasql.population_progress import (
+    ConsoleProgress,
+    ProgressCallback,
+    ProgressCallbackError,
+    ProgressEvent,
+    ProgressTracker,
+)
 from odatasql.population_reporting import PopulationMetrics
 from odatasql.sqlite.population_constraints import (
     ForeignKeyPositions,
@@ -58,6 +66,7 @@ __all__ = [
     "identity",
     "insert_record",
     "encode_field",
+    "ProgressEvent",
 ]
 
 
@@ -70,22 +79,27 @@ class PopulationHTTP:
         delay: float,
         max_requests: int | None,
         metrics: PopulationMetrics,
+        progress: ProgressTracker | None,
     ) -> None:
         self.session = session
         self.delay = delay
         self.max_requests = max_requests
         self.requests = 0
         self.metrics = metrics
+        self.progress = progress
 
     def get(
         self, url: str, *, timeout: tuple[int, int], allow_redirects: bool, stream: bool = False
     ) -> requests.Response:
         """Retry only rate-limited and unavailable responses, with sanitized errors."""
         wait = self.delay
+        retry_status = None
         for attempt in range(3):
             if self.max_requests is not None and self.requests >= self.max_requests:
                 raise RequestBudgetExceeded("Population request budget reached.")
             if wait:
+                if retry_status is not None and self.progress is not None:
+                    self.progress.emit("retry_wait", http_status=retry_status, wait_seconds=wait)
                 started = time.perf_counter()
                 try:
                     time.sleep(wait)
@@ -99,6 +113,8 @@ class PopulationHTTP:
                     self.metrics.add("pacing_seconds", pacing)
                     self.metrics.add("retry_wait_seconds", elapsed - pacing)
             self.requests += 1
+            if self.progress is not None:
+                self.progress.requests = self.requests
             started = time.perf_counter()
             try:
                 response = self.session.get(
@@ -115,6 +131,7 @@ class PopulationHTTP:
                 self.delay,
                 min(MAX_RETRY_WAIT, retry_after(response.headers.get("Retry-After")) or 2**attempt),
             )
+            retry_status = response.status_code
             response.close()
         raise AssertionError("The retry loop always returns a response or raises.")
 
@@ -185,10 +202,17 @@ def page_rows(
     page_size: int | None = None,
     order_by: Sequence[str] = (),
     row_identity: Callable[[dict], tuple] | None = None,
+    navigation: str | None = None,
 ) -> Iterator[dict]:
     """Read records using offset paging or opaque server continuations."""
     for _, _, row in positioned_rows(
-        session, url, limit, page_size=page_size, order_by=order_by, row_identity=row_identity
+        session,
+        url,
+        limit,
+        page_size=page_size,
+        order_by=order_by,
+        row_identity=row_identity,
+        navigation=navigation,
     ):
         yield row
 
@@ -201,6 +225,7 @@ def positioned_rows(
     page_size: int | None = None,
     order_by: Sequence[str] = (),
     row_identity: Callable[[dict], tuple] | None = None,
+    navigation: str | None = None,
 ) -> Iterator[tuple[int, int, dict]]:
     """Retain the one-based page and row positions without exposing an entity's key."""
     if page_size is not None and (type(page_size) is not int or page_size < 1 or not order_by):
@@ -270,6 +295,8 @@ def positioned_rows(
             if keys and keys == previous:
                 raise ValueError("The service repeated an offset page and may have ignored $skip.")
             previous = keys
+        if isinstance(session, PopulationHTTP) and session.progress is not None:
+            session.progress.page_read(index + 1, len(rows), navigation=navigation)
         for row_number, row in enumerate(rows, start=1):
             yield index + 1, row_number, row
         if links:
@@ -431,6 +458,8 @@ class CollectionPaging:
             if not self.retry:
                 raise
             self.fallback_sets.add(name)
+            if isinstance(session, PopulationHTTP) and session.progress is not None:
+                session.progress.emit("paging_fallback", http_status=500)
             yield from positioned_rows(
                 session, url, limit, page_size=100, order_by=entity["key"], row_identity=row_key
             )
@@ -489,7 +518,7 @@ class InferredForeignKey:
             route, target.path
         ):
             raise ValueError("The continuation points outside the expanded navigation route.")
-        yield from page_rows(session, continuation, limit)
+        yield from page_rows(session, continuation, limit, navigation=self.navigation)
 
 
 def inferred_keys(
@@ -622,6 +651,7 @@ def resolve_keys(
     """Index foreign keys and discard a failed expansion as a unit in skip mode."""
     by_table: dict[str, dict[tuple, dict[str, object]]] = {}
     observed: dict[str, set[tuple]] = {}
+    progress = session.progress if isinstance(session, PopulationHTTP) else None
     for plan in plans:
         table_name = plan.dependent["table"]
         table = by_table.setdefault(table_name, {})
@@ -631,7 +661,10 @@ def resolve_keys(
                 if isinstance(session, PopulationHTTP)
                 else nullcontext()
             )
-            with measured:
+            scope = (
+                progress.for_set(plan.source_route, plan.navigation) if progress else nullcontext()
+            )
+            with scope, measured:
                 rows, source_table, seen = expanded_keys(
                     session, base, plan, limit, legacy=legacy, paging=paging
                 )
@@ -644,6 +677,15 @@ def resolve_keys(
                 ):
                     raise ValueError("Expanded navigations assign conflicting foreign keys.")
         except (RequestFailure, ValueError, TypeError, KeyError) as exc:
+            failure = report_failure(exc)
+            if progress is not None:
+                progress.emit(
+                    "relationship_failed",
+                    set_name=plan.source_route,
+                    navigation=plan.navigation,
+                    reason=failure["reason"],
+                    http_status=failure.get("http_status"),
+                )
             if unresolved is not None:
                 unresolved.append(
                     {
@@ -653,7 +695,7 @@ def resolve_keys(
                         "navigation": plan.navigation,
                         "table": table_name,
                         "columns": [child for child, _ in plan.columns],
-                        **report_failure(exc),
+                        **failure,
                     }
                 )
             if (
@@ -667,6 +709,10 @@ def resolve_keys(
         observed[source_table] = seen
         for key, values in rows.items():
             table.setdefault(key, {}).update(values)
+        if progress is not None:
+            progress.emit(
+                "relationship_finished", set_name=plan.source_route, navigation=plan.navigation
+            )
     return by_table, observed
 
 
@@ -831,6 +877,7 @@ def finish_foreign_keys(
     on_row_error: str,
     on_error: str,
     repair: bool,
+    progress: ProgressTracker,
 ) -> dict:
     """Apply row policy to deferred violations without assuming a load order."""
     if repair:
@@ -880,6 +927,9 @@ def finish_foreign_keys(
                     "reason": "SQLite row constraint failed",
                     "category": "constraint",
                 }
+            )
+            progress.emit(
+                "set_skipped", set_name=names[table], reason="Deferred foreign-key constraint"
             )
         loaded[:] = [item for item in loaded if item["table"] not in tables]
     if before is not None:
@@ -956,6 +1006,7 @@ def open_transport(
     budget: int | None,
     *,
     metrics: PopulationMetrics,
+    progress: ProgressTracker | None = None,
     session: requests.Session | None = None,
     session_factory: Callable[[], requests.Session] | None = None,
     configure: bool = True,
@@ -973,7 +1024,7 @@ def open_transport(
             RequestOptions(options.token, trust_env=active.trust_env).configure(active)
         if active.headers.get("Accept") in (None, "*/*"):
             active.headers["Accept"] = "application/json"
-        yield PopulationHTTP(active, delay, budget, metrics)
+        yield PopulationHTTP(active, delay, budget, metrics, progress)
 
 
 def probe_sets(
@@ -1049,6 +1100,7 @@ def populate(
     on_error: str = "abort",
     on_row_error: str = "skip-set",
     report_service_errors: bool = False,
+    progress: ProgressCallback | None = None,
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     repair_missing_references: bool = False,
@@ -1063,6 +1115,8 @@ def populate(
     caller owns a supplied session. Sessions returned by the factory are closed.
     """
     clock_start = time.perf_counter()
+    tracker = ProgressTracker(progress, clock_start)
+    tracker.begin_phase("prepare")
     started = datetime.now(timezone.utc).isoformat()
     if out.is_symlink() or out.exists() and (not replace or not out.is_file()):
         raise ValueError("Choose a new SQLite output file or use --replace.")
@@ -1127,6 +1181,11 @@ def populate(
             ):
                 excluded_routes.setdefault(entity["table"], []).append(entry["name"])
         plans = inferred_keys(recipe, sets, unresolved=fallback, excluded_routes=excluded_routes)
+        tracker.plan(
+            tuple(name for name, _ in sets),
+            tuple(f"{plan.source_route}.{plan.navigation}" for plan in plans),
+            delay,
+        )
         generated: dict[str, set[str]] = {}
         for plan in plans:
             generated.setdefault(plan.dependent["table"], set()).update(
@@ -1138,6 +1197,7 @@ def populate(
             delay,
             max_requests,
             metrics=metrics,
+            progress=tracker,
             session=session,
             session_factory=session_factory,
             configure=request_options is not None,
@@ -1168,6 +1228,8 @@ def populate(
                 db.execute("BEGIN")
                 db.execute("PRAGMA defer_foreign_keys = ON")
                 base = uri.removesuffix("$metadata")
+                if plans:
+                    tracker.begin_phase("relationships")
                 try:
                     inferred, observed = resolve_keys(
                         http,
@@ -1185,10 +1247,13 @@ def populate(
                     raise
                 for item in unresolved:
                     generated.setdefault(item["table"], set()).update(item["columns"])
+                tracker.begin_phase("load")
+                for item in skipped:
+                    tracker.emit("set_skipped", set_name=item["name"], reason=item["reason"])
                 for name, entity in sets:
                     table = entity["table"]
                     try:
-                        with metrics.measure_set(name, "load"):
+                        with tracker.for_set(name), metrics.measure_set(name, "load"):
                             count = load_set(
                                 db,
                                 http,
@@ -1207,22 +1272,37 @@ def populate(
                                 on_row_error=on_row_error,
                             )
                     except (RequestFailure, sqlite3.Error, ValueError, TypeError) as exc:
+                        failure = report_failure(exc)
                         if (
                             on_error != "skip"
                             or isinstance(exc, RequestBudgetExceeded)
                             or (isinstance(exc, RequestFailure) and exc.status == 401)
                         ):
+                            tracker.emit(
+                                "set_failed",
+                                set_name=name,
+                                reason=failure["reason"],
+                                http_status=failure.get("http_status"),
+                            )
                             if (
                                 row_errors
                                 or report_service_errors
                                 and isinstance(exc, RequestFailure)
                             ):
-                                skipped.append({"name": name, **report_failure(exc)})
+                                skipped.append({"name": name, **failure})
                                 failed_report()
                             raise
-                        skipped.append({"name": name, **report_failure(exc)})
+                        skipped.append({"name": name, **failure})
+                        tracker.emit(
+                            "set_skipped",
+                            set_name=name,
+                            reason=failure["reason"],
+                            http_status=failure.get("http_status"),
+                        )
                         continue
                     loaded.append({"name": name, "table": table, "rows": count})
+                    tracker.emit("set_loaded", set_name=name, row_count=count)
+                tracker.begin_phase("checks")
                 try:
                     repairs = finish_foreign_keys(
                         db,
@@ -1234,6 +1314,7 @@ def populate(
                         on_row_error=on_row_error,
                         on_error=on_error,
                         repair=repair_missing_references,
+                        progress=tracker,
                     )
                 except PopulationRowError:
                     failed_report()
@@ -1257,6 +1338,7 @@ def populate(
                 paging_fallback_sets=sorted(paging.fallback_sets),
                 **metrics.report(clock_start),
             )
+        tracker.begin_phase("publish")
         publish_population(database, out, report, replace=replace)
     return sum(item["rows"] for item in loaded)
 
@@ -1329,6 +1411,7 @@ def run_population(
     service_url: str | None = None,
 ) -> None:
     """Run the shared population CLI and summarize the report."""
+    renderer = ConsoleProgress(sys.stderr)
     try:
         rows = populate(
             source,
@@ -1344,6 +1427,7 @@ def run_population(
             on_error=args.on_error,
             on_row_error=args.on_row_error,
             report_service_errors=args.report_service_errors,
+            progress=renderer,
             include=args.include,
             exclude=args.exclude,
             repair_missing_references=args.repair_references,
@@ -1351,9 +1435,13 @@ def run_population(
             service_url=service_url,
         )
     except requests.RequestException as exc:
+        renderer.finish()
         parser.exit(1, f"Population failed during an HTTP request ({type(exc).__name__}).\n")
-    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, RequestFailure) as exc:
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, ProgressCallbackError) as exc:
+        renderer.finish()
         parser.exit(1, f"Population failed: {options.redact(str(exc))}\n")
+    finally:
+        renderer.finish()
     report_path = args.out.with_name(args.out.name + ".report.json")
     report = json.loads(report_path.read_bytes())
     print(f"Rows loaded: {rows}\nDatabase: {args.out}\nReport: {report_path}")

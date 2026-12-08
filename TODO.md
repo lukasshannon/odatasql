@@ -19,8 +19,8 @@
 
 ### Progress and interruption
 
-- [ ] **Python progress callback.** Add `populate(progress=callable)` events for phase and set starts, pages read with row counts, sets loaded or skipped with causes, retry waits, and the start of integrity checks.
-- [ ] **CLI progress.** Show the order of work and an estimate before reading. On a terminal, update one line with phase, set number, page, elapsed time, estimated time left, and request count. When redirected to a file, print periodic progress. Give failures and waits their own lines.
+- [x] **Python progress callback.** `populate(progress=callable)` emits phase and set starts, pages read with row counts, set outcomes, retry waits, and the start of integrity checks.
+- [x] **CLI progress.** The CLI shows the work order and an estimate before reading. It updates a status line on terminals and emits periodic lines when redirected. Failures and retries get separate lines.
 - [ ] **Resume.** Add `--resume` to retain the staging database and completed-set checkpoint after interruption, HTTP 401, or budget exhaustion. Read only unfinished sets when the metadata hash and set-selection options match. Reject a mismatched checkpoint.
 
 ### Tests
@@ -28,7 +28,7 @@
 - [ ] **Simulated service.** Cover a set that works only with paging, a service that ignores `$skip`, a required `$filter`, mixed HTTP 403, 404, and 500 failures, and one row violating each constraint kind.
 - [ ] **Report contents.** Verify constraint and service-error reports omit row values, tokens, and header values.
 - [ ] **Resume.** Interrupt at a set boundary and mid-set, then verify the resumed database matches a full run.
-- [ ] **Progress events.** Verify event order and CLI output on a terminal and when redirected to a file.
+- [x] **Progress events.** Offline tests verify event order, terminal updates, and redirected file output.
 
 ## Public service compatibility
 

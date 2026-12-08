@@ -69,6 +69,10 @@ An `unresolved_relationships` entry identifies the failed or excluded `source_se
 
 The `timing` section measures elapsed seconds and breaks out configured pacing, additional retry waits, and HTTP response time. Each attempted set has its own totals, including relationship expansion requests that originated there. The population total includes schema compilation and validation through report preparation. For `fetch`, this measures the population phase.
 
+### Progress display
+
+`populate` and the population phase of `fetch` write progress to stderr. Before reading data, they list the relationship reads and set order and show the minimum request count and configured pacing time. During reads, the status shows the phase, set position, page, elapsed time, estimated time remaining, and requests made. The estimate updates as sets and relationship reads finish. A terminal gets one live status line. Redirect stderr to a file for plain progress lines at phase and set boundaries and at most once every ten seconds for page updates. Failed or skipped work and retry waits get their own lines. The final database summary goes to stdout.
+
 Use `--replace` to publish a completed snapshot over an existing database while keeping the prior database at `DATABASE.previous`. Close the database first. A failed load leaves the existing database in place.
 
 ## Legacy JSON and schema changes
@@ -88,3 +92,20 @@ The diff command accepts EDMX files, capture directories or generated recipes an
 ## Python API
 
 `odatasql.populate.populate()` accepts `session=` for a caller-owned Requests session or `session_factory=` for sessions the loader closes. The population module also exposes `page_rows`, `flat_records`, `inferred_keys`, `resolve_keys`, `identity`, `insert_record`, and `encode_field`.
+
+Pass a synchronous callback to receive immutable `ProgressEvent` objects.
+
+```python
+from pathlib import Path
+from odatasql.populate import ProgressEvent, populate
+
+def display(event: ProgressEvent) -> None:
+    if event.kind == "page_read":
+        print(event.set_name, event.page, event.row_count)
+
+populate(Path("build/capture"), Path("build/catalog.db"), progress=display)
+```
+
+Events start with `phase_started` for preparation and a `plan` before remote reads. If relationship reads are planned, the `relationships` phase emits `relationship_started` and then `relationship_finished` or `relationship_failed` for each expansion. The `load` phase reports exclusions, then `set_started` followed by `set_loaded`, `set_skipped`, or `set_failed` for each attempted set. A `page_read` event counts records in a validated response page before inserts. A `retry_wait` event precedes backoff and a `paging_fallback` event precedes a retry with offset paging. The final `phase_started` events are `checks` and `publish`. Set outcomes describe staged work. A deferred constraint can cause a later `set_skipped` during checks.
+
+Page and set positions start at one. Events contain counts, schema names, and sanitized causes. A callback exception aborts the load and is chained to a `ProgressCallbackError`.

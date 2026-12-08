@@ -15,7 +15,8 @@ from odatasql.capture.generic import capture_service
 from odatasql.cli import main
 from odatasql.diff import compare
 from odatasql.http import RequestBudgetExceeded, RequestFailure, RequestOptions
-from odatasql.populate import populate, probe_sets
+from odatasql.populate import ProgressEvent, populate, probe_sets
+from odatasql.population_progress import ProgressCallbackError
 from odatasql.sqlite.population_output import repair_references
 from odatasql.sqlite.recipe import compile_recipe
 
@@ -932,6 +933,181 @@ def test_report_timing_separates_pacing_retry_wait_and_response(
             },
         },
     }
+
+
+def test_progress_callback_orders_pages_retries_and_check_phase(
+    wire: Callable, tmp_path: Path
+) -> None:
+    wire(
+        METADATA,
+        {
+            "/Parents": [(429, {}, {"Retry-After": "4"}), ok({"Id": 982101}, link="?page=2")],
+            "/Parents?page=2": [ok({"Id": 982102})],
+            "/Children": [(403, {"error": {"message": TOKEN}}, {})],
+        },
+    )
+    events: list[ProgressEvent] = []
+    populate(
+        snapshot(tmp_path),
+        tmp_path / "rows.db",
+        request_options=options(),
+        delay=1,
+        on_error="skip",
+        progress=events.append,
+    )
+    assert [(event.kind, event.phase) for event in events] == [
+        ("phase_started", "prepare"),
+        ("plan", "prepare"),
+        ("phase_started", "load"),
+        ("set_started", "load"),
+        ("retry_wait", "load"),
+        ("page_read", "load"),
+        ("page_read", "load"),
+        ("set_loaded", "load"),
+        ("set_started", "load"),
+        ("set_skipped", "load"),
+        ("phase_started", "checks"),
+        ("phase_started", "publish"),
+    ]
+    assert events[1].set_order == ("Parents", "Children")
+    assert events[1].minimum_pacing_seconds == 2
+    assert (events[4].request_count, events[4].http_status, events[4].wait_seconds) == (1, 429, 4)
+    assert [(event.page, event.row_count, event.request_count) for event in events[5:7]] == [
+        (1, 1, 2),
+        (2, 1, 3),
+    ]
+    assert events[7].set_number == 1 and events[7].row_count == 2
+    assert events[9].set_name == "Children" and events[9].http_status == 403
+    assert events[-1].request_count == 4
+    assert all(value not in repr(events) for value in (TOKEN, TENANT, "98210", "?page=2"))
+
+
+def test_progress_callback_distinguishes_relationship_reads(wire: Callable, tmp_path: Path) -> None:
+    metadata = METADATA.replace('<Property Name="ParentId" Type="Edm.Int32"/>', "").replace(
+        '<ReferentialConstraint Property="ParentId" ReferencedProperty="Id"/>', ""
+    )
+    wire(
+        metadata,
+        {
+            "/Children?%24expand=Parent": [(500, {}, {})],
+            "/Parents": [ok({"Id": 5})],
+            "/Children": [ok({"Id": 3})],
+        },
+    )
+    events: list[ProgressEvent] = []
+    populate(
+        snapshot(tmp_path),
+        tmp_path / "rows.db",
+        request_options=options(),
+        on_error="skip",
+        progress=events.append,
+    )
+    assert events[1].relationship_order == ("Children.Parent",)
+    relationships = [event for event in events if event.phase == "relationships"]
+    assert [event.kind for event in relationships] == [
+        "phase_started",
+        "relationship_started",
+        "relationship_failed",
+    ]
+    assert relationships[-1].set_name == "Children"
+    assert relationships[-1].navigation == "Parent"
+    assert relationships[-1].http_status == 500
+
+
+def test_progress_callback_exception_aborts_even_in_skip_mode(
+    wire: Callable, tmp_path: Path
+) -> None:
+    wire(METADATA, {"/Parents": [ok({"Id": 1})]})
+    database = tmp_path / "rows.db"
+
+    def callback(event: ProgressEvent) -> None:
+        if event.kind == "page_read":
+            raise ValueError("callback stopped")
+
+    with pytest.raises(ProgressCallbackError, match="callback failed") as exc:
+        populate(
+            snapshot(tmp_path),
+            database,
+            request_options=options(),
+            on_error="skip",
+            progress=callback,
+        )
+    assert isinstance(exc.value.__cause__, ValueError)
+    assert not database.exists()
+
+
+class FakeTerminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_population_cli_progress_for_terminal_and_redirected_file(
+    wire: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: bool
+) -> None:
+    wire(
+        METADATA,
+        {
+            "/Parents": [(429, {}, {"Retry-After": "3"}), ok({"Id": 1}, link="?page=2")],
+            "/Parents?page=2": [ok({"Id": 2})],
+            "/Children": [(403, {}, {})],
+        },
+    )
+    capture = snapshot(tmp_path)
+    now = 100.0
+    real_send = requests.Session.send
+
+    def advance(amount: float) -> None:
+        nonlocal now
+        now += amount
+
+    def send(
+        session: requests.Session, request: requests.PreparedRequest, **kwargs: object
+    ) -> requests.Response:
+        advance(11)
+        return real_send(session, request, **kwargs)
+
+    monkeypatch.setattr("time.sleep", advance)
+    monkeypatch.setattr("time.perf_counter", lambda: now)
+    monkeypatch.setattr(requests.Session, "send", send)
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    log_path = tmp_path / "progress.log"
+    with FakeTerminal() if terminal else log_path.open("w", encoding="utf-8") as stderr:
+        with monkeypatch.context() as patch:
+            patch.setattr("sys.stderr", stderr)
+            main(
+                [
+                    "populate",
+                    str(capture),
+                    "--out",
+                    str(tmp_path / "rows.db"),
+                    "--token-stdin",
+                    "--header",
+                    f"X-Tenant:{TENANT}",
+                    "--delay",
+                    "1",
+                    "--on-error",
+                    "skip",
+                ]
+            )
+        if terminal:
+            output = stderr.getvalue()
+    if not terminal:
+        output = log_path.read_bytes().decode("utf-8")
+    assert "Set order: Parents, Children" in output
+    assert "At least 2 requests and 2s of pacing" in output
+    assert "Parents (HTTP 429): retrying after 3s\n" in output.replace("\r\n", "\n")
+    assert "Load Parents 1/2 | page 1" in output
+    assert "Load Parents 1/2 | page 2" in output
+    assert "ETA ~" in output and "4 requests" in output
+    assert "Children (HTTP 403): HTTP request failed" in output
+    assert "Checks" in output and "Publish" in output
+    assert TOKEN not in output and TENANT not in output
+    if terminal:
+        assert "\rLoad Parents 1/2" in output
+        assert output.rsplit("\r", 1)[-1] == ""
+    else:
+        assert all("\r" not in line for line in output.replace("\r\n", "\n").split("\n"))
 
 
 def test_fetch_with_one_prompt_and_report(
