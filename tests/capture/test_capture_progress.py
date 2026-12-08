@@ -15,6 +15,12 @@ METADATA = (
     (Path(__file__).resolve().parents[2] / "examples/catalog-v4/metadata.edmx")
     .read_bytes()
     .replace(
+        b'<edmx:Reference Uri="https://metadata.invalid/core.xml">\n'
+        b'    <edmx:Include Namespace="Org.OData.Core.V1" Alias="Core" />\n'
+        b"  </edmx:Reference>\n",
+        b"",
+    )
+    .replace(
         b'<e:NavigationProperty Name="Purchases"',
         b'<e:NavigationProperty Name="Peers" Type="Collection(E.Item)"/>'
         b'<e:NavigationProperty Name="Purchases"',

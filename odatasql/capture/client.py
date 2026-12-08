@@ -34,6 +34,21 @@ class StopBackup(RuntimeError):
     """Stop politely on repeated service failures or a request budget limit."""
 
 
+class RequestBudgetReached(StopBackup):
+    """No more HTTP attempts are allowed in this capture."""
+
+
+class MetadataRequestFailed(RuntimeError):
+    """An optional metadata request exhausted its network retries."""
+
+
+def origin(url: str) -> tuple[str, str | None, int]:
+    """Return the HTTP origin, treating explicit default ports as equivalent."""
+    parts = urlsplit(url)
+    port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+    return parts.scheme, parts.hostname, port
+
+
 def retry_after(value: str | None) -> float:
     """Convert a Retry-After delay or HTTP date to nonnegative seconds."""
     if not value:
@@ -104,6 +119,10 @@ class CaptureClient:
     def enrich(self, schema: dict) -> None:
         """Allow a selected service adapter to save additional metadata before the route survey."""
 
+    def metadata_routes(self, schema: dict) -> tuple[str, ...]:
+        """Declare optional metadata GET routes relative to the service root."""
+        return ()
+
     def configure(self, options: RequestOptions) -> None:
         """Apply request options while excluding custom headers from the manifest."""
         options.configure(self.session)
@@ -131,6 +150,7 @@ class CaptureClient:
         headers: Mapping[str, str] | None = None,
         save: bool | Callable[[requests.Response], bytes] = True,
         save_status: int | None = None,
+        metadata_session: requests.Session | None = None,
     ) -> requests.Response:
         """
         Send a read-only request and log it; returns the response.
@@ -142,13 +162,16 @@ class CaptureClient:
         refusal = None
         if method not in ("GET", "HEAD", "OPTIONS"):
             refusal = "Only GET, HEAD and OPTIONS are allowed."
-        if not path.startswith("/") or path.startswith("//") or urlsplit(path).fragment:
+        if metadata_session is None and (
+            not path.startswith("/") or path.startswith("//") or urlsplit(path).fragment
+        ):
             refusal = "Only local API paths without fragments are allowed."
         query = dict(parse_qsl(urlsplit(path).query, keep_blank_values=True))
         route = urlsplit(path).path
         collection = re.fullmatch(r"/[A-Za-z_][A-Za-z0-9_]*", route)
         if (
             method == "GET"
+            and metadata_session is None
             and collection
             and route not in self.metadata_collections
             and query.get("$top") not in {"0", "1"}
@@ -164,7 +187,7 @@ class CaptureClient:
             refusal = "Samples must be reduced to structure before saving."
         if query.get("$top") == "1" and "$expand" in query:
             refusal = "Expanded records can exceed the one-record sampling limit."
-        url = self.base + path
+        url = self.base + path if metadata_session is None else path
         if refusal:
             self.manifest.append(
                 {
@@ -181,18 +204,23 @@ class CaptureClient:
             )
             self.checkpoint()
             raise ValueError(refusal)
+        session = metadata_session if metadata_session is not None else self.session
         for attempt in range(3):
             if len(self.manifest) >= self.max_requests:
-                raise StopBackup("Request budget reached; the partial manifest has been saved.")
+                raise RequestBudgetReached(
+                    "Request budget reached; the partial manifest has been saved."
+                )
             wait_seconds = max(self.delay, self.cooldown)
             try:
                 time.sleep(wait_seconds)
             except OverflowError as exc:
                 raise StopBackup("Request delay exceeds the platform sleep range.") from exc
             self.cooldown = 0
-            request_headers = requests.structures.CaseInsensitiveDict(self.custom_headers)
+            request_headers = requests.structures.CaseInsensitiveDict(
+                self.custom_headers if session is self.session else {}
+            )
             request_headers.update(headers or {})
-            prepared = self.session.prepare_request(
+            prepared = session.prepare_request(
                 requests.Request(method, url, headers=request_headers)
             )
             entry = {
@@ -208,23 +236,23 @@ class CaptureClient:
                 "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             }
             try:
-                if self.session.trust_env:
-                    settings = self.session.merge_environment_settings(url, {}, None, None, None)
-                    r = self.session.send(
-                        prepared, timeout=(15, 60), allow_redirects=False, **settings
-                    )
-                else:
-                    r = self.session.send(prepared, timeout=(15, 60), allow_redirects=False)
+                settings: Mapping[str, Any] = (
+                    session.merge_environment_settings(url, {}, None, None, None)
+                    if session.trust_env
+                    else {}
+                )
+                r = session.send(prepared, timeout=(15, 60), allow_redirects=False, **settings)
             except requests.RequestException as e:
                 # Exception strings can contain credentials; record only the class.
                 entry.update(status=None, error=type(e).__name__, file=None)
                 self.manifest.append(entry)
                 self.checkpoint()
-                self.failures += 1
-                if self.failures >= 3:
-                    raise StopBackup(
-                        "Three consecutive network/service failures; stopping."
-                    ) from None
+                if metadata_session is None:
+                    self.failures += 1
+                    if self.failures >= 3:
+                        raise StopBackup(
+                            "Three consecutive network/service failures; stopping."
+                        ) from None
                 self.cooldown = max(10 * 2**attempt, self.delay)
                 continue
             entry.update(
@@ -270,11 +298,12 @@ class CaptureClient:
                 self.manifest.append(entry)
                 self.checkpoint()
             LOGGER.info("%s %s %s", r.status_code, method, self.options.redact(path))
-            if r.status_code == 401:
-                raise Unauthorized(f"{label}: HTTP 401. The token is expired or refused.")
-            self.failures = self.failures + 1 if r.status_code >= 500 else 0
-            if self.failures >= 3:
-                raise StopBackup("Three consecutive network/service failures; stopping.")
+            if metadata_session is None:
+                if r.status_code == 401:
+                    raise Unauthorized(f"{label}: HTTP 401. The token is expired or refused.")
+                self.failures = self.failures + 1 if r.status_code >= 500 else 0
+                if self.failures >= 3:
+                    raise StopBackup("Three consecutive network/service failures; stopping.")
             if r.status_code == 429 or r.status_code >= 500:
                 self.cooldown = min(
                     MAX_RETRY_WAIT, max(10 * 2**attempt, retry_after(r.headers.get("Retry-After")))
@@ -282,8 +311,27 @@ class CaptureClient:
             if r.status_code not in RETRY_STATUSES:
                 return r
             if attempt == 2:
+                if metadata_session is not None:
+                    return r
                 raise StopBackup(f"{label}: repeated HTTP {r.status_code}; stopping.")
+        if metadata_session is not None:
+            raise MetadataRequestFailed("Metadata network retries exhausted.")
         raise StopBackup(f"{label}: repeated network failures; stopping.")
+
+    def get_metadata(self, url: str) -> requests.Response:
+        """Check a discovered metadata URL without sending service credentials off-origin."""
+        headers = {
+            "Accept": "application/xml, application/json;q=0.9, application/atomsvc+xml;q=0.8"
+        }
+        if origin(url) == origin(self.base):
+            return self.get(
+                "metadata-route", url, headers=headers, save=False, metadata_session=self.session
+            )
+        with requests.Session() as anonymous:
+            anonymous.trust_env = False
+            return self.get(
+                "metadata-route", url, headers=headers, save=False, metadata_session=anonymous
+            )
 
     def save(self, label: str, r: requests.Response, body: bytes) -> str | None:
         """Write a body once; identical bodies share the first file written."""

@@ -166,6 +166,8 @@ def join_service_url(base: str, reference: str) -> str:
     if ref.scheme or ref.netloc or not ref.path or ref.path.startswith("/"):
         return urljoin(base, reference)
     source = urlsplit(base)
+    if not source.path.startswith("/") and not source.netloc:
+        return urljoin(base, reference)
     # urllib joins relative paths after dropping empty segments. Pass an
     # absolute path so it handles dot segments without collapsing slashes.
     parent = source.path.rpartition("/")[0]

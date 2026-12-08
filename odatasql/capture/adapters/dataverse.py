@@ -206,6 +206,13 @@ class DataverseClient(CaptureClient):
     capture_metadata = {"choice_sha256": "pending"}
     metadata_collections = frozenset({"/EntityDefinitions"})
 
+    def metadata_routes(self, schema: dict) -> tuple[str, ...]:
+        """Probe the public relationship and global Choice catalogs in full captures."""
+        return (
+            "RelationshipDefinitions?$select=MetadataId&$top=1",
+            "GlobalOptionSetDefinitions?$select=MetadataId&$top=1",
+        )
+
     def rows(self, path: str) -> Iterator[dict]:
         """Read metadata pages, keeping continuation requests on the same metadata route."""
         route = urlsplit(self.base + path).path

@@ -252,6 +252,7 @@ class Model:
         *,
         references: Mapping[str, bytes | str] | None = None,
         metadata_uri: str = "$metadata",
+        captured: Mapping[str, bytes | str] | None = None,
     ) -> None:
         self.documents: dict[str, Document] = {}
         self.schema_sources: dict[str, str] = {}
@@ -264,8 +265,15 @@ class Model:
         if root.tag == EDMX + "Edmx" or references or root.find(EDMX + "Reference") is not None:
             entry = Document(metadata_uri, root)
             self.index_aliases = entry.aliases
-            if references:
-                schema_versions, documents, owners = linked_schemas(entry, metadata_uri, references)
+            supplied = dict(references or {})
+            automatic = captured or {}
+            available = (
+                {**automatic, **supplied}
+                if supplied or entry.references.keys() & automatic.keys()
+                else {}
+            )
+            if available:
+                schema_versions, documents, owners = linked_schemas(entry, metadata_uri, available)
                 self.aliases = {}  # Linked schemas already use fully qualified names.
             else:
                 schema_versions = dict.fromkeys(entry.schemas.values(), entry.version)
@@ -274,21 +282,21 @@ class Model:
                 owners = dict.fromkeys(entry.schemas, metadata_uri)
             self.annotations = list(entry.annotations())
             self.imported_annotations, self.unresolved_annotation_includes = included_annotations(
-                entry, documents, references or {}, owners
+                entry, documents, available, owners
             )
-            if references and references.keys() - documents.keys():
+            if available.keys() - documents.keys():
                 link_record_types(
                     schema_versions,
                     owners,
                     (*self.annotations, *self.imported_annotations),
                     documents,
-                    references,
+                    available,
                 )
-                unused = references.keys() - documents.keys()
+                unused = supplied.keys() - documents.keys()
                 if unused:
                     raise ValueError(f"Unused reference document: {', '.join(sorted(unused))}")
             self.unresolved_includes = unresolved_includes(documents)
-            if not references:
+            if not available:
                 self.missing_sources = {
                     item["namespace"]: item["uri"] for item in self.unresolved_includes
                 }

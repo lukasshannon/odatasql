@@ -168,8 +168,15 @@ def test_full_survey(
     out = tmp_path / "run"
     generic.main(["--service-url", root + "/$metadata", "--out", str(out)])
     assert calls[:2] == [root + "/$metadata", root + "/"]
-    assert len(calls) == 6
-    assert all(u.startswith(root + "/") and "$top=0" in u for u in calls[2:])
+    extras = []
+    if version == "v4":
+        extras.append("https://metadata.invalid/core.xml")
+    if listing.endswith("nextLink") or listing == "__next":
+        extras.append(root + "/?page=2")
+    assert calls[2:][: len(extras)] == extras
+    probes = calls[2 + len(extras) :]
+    assert len(probes) == 4
+    assert all(u.startswith(root + "/") and "$top=0" in u for u in probes)
     assert any("$expand=Item" in u for u in calls)
     assert (out / "raw/metadata.xml").read_bytes() == body
     assert json.loads((out / "manifest.json").read_text())["run_status"] == "complete"

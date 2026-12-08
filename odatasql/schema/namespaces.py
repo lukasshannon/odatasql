@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from urllib.parse import urljoin
 from xml.etree.ElementTree import Element
+
+from odatasql.http import join_service_url
 
 MODERN = "http://docs.oasis-open.org/odata/ns/"
 LEGACY = "http://schemas.microsoft.com/ado/"
@@ -65,8 +66,10 @@ def expand_type_alias(name: str, aliases: Mapping[str, str]) -> str:
 
 def schema_references(root: Element, document_uri: str) -> Iterator[tuple[Element, str]]:
     """Yield v4 reference declarations with the URI resolved at that XML element."""
-    base = urljoin(document_uri, root.get(XML_BASE, ""))
+    base = join_service_url(document_uri, root.get(XML_BASE, ""))
     for ref in root.findall(f"{{{MODERN}edmx}}Reference"):
         if "Uri" not in ref.attrib:
             raise ValueError(f"{document_uri}: EDMX Reference requires a Uri attribute")
-        yield ref, urljoin(urljoin(base, ref.get(XML_BASE, "")), ref.attrib["Uri"])
+        yield ref, join_service_url(
+            join_service_url(base, ref.get(XML_BASE, "")), ref.attrib["Uri"]
+        )

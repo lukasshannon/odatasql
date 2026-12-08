@@ -43,7 +43,9 @@ sqlite3 build/service.db ".read build/recipe/schema.sql" ".tables"
 
 Use `--prompt-token` to enter a bearer token without putting it in shell history. For automation, `--token-stdin` reads the token from a secure input stream. Use HTTPS for authenticated services. Keep captures and databases outside version control. [Capture and authentication](docs/capture.md)
 
-Open `build/recipe/schema.html` to review each property and its storage. If an external schema is missing, pass the URI and a permitted local copy using `--reference URI FILE`. If navigation mappings are inferred or depend on loader behavior, review `mapping.json` before importing rows. [External schema documents](docs/external-schemas.md)
+With an install from the current source tree, use `capture --mode full` to follow external metadata references and check additional routes advertised by the service or declared by an adapter. Read `metadata-report.json` in the capture directory for HTTP results, failures and saved files. The compiler uses verified XML references from that capture offline. Supply any missing XML with `--reference URI FILE`. [Full capture](docs/capture.md#full-capture-and-metadata-report)
+
+Open `build/recipe/schema.html` to review each property and its storage. If navigation mappings are inferred or depend on loader behavior, review `mapping.json` before importing rows. [External schema documents](docs/external-schemas.md)
 
 For a supported flat model, use the completed capture to create a populated database.
 

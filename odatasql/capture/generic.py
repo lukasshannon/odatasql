@@ -6,6 +6,7 @@ import argparse
 import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from ..csdl import EntityContainer, EntitySet, legacy_aliases
 from .adapters import ADAPTERS
 from .client import CaptureClient, StopBackup, Unauthorized, publish, validate_limits
 from .manifest import METADATA_FILE
+from .metadata_routes import MetadataSurvey
 from .service_document import service_listing
 
 
@@ -215,6 +217,36 @@ def service_root(value: str) -> str:
 
 def capture(client: CaptureClient, mode: str) -> None:
     """Save verified XML metadata, inventory it, then survey the requested routes."""
+    report = MetadataSurvey(client) if mode == "full" else None
+    try:
+        capture_routes(client, mode, report)
+    except BaseException:
+        if report is not None:
+            try:
+                report.write()
+            except OSError as error:
+                client.context["metadata_report_write_error"] = type(error).__name__
+        raise
+    if report is not None:
+        report.write()
+
+
+def capture_routes(client: CaptureClient, mode: str, report: MetadataSurvey | None) -> None:
+    """Capture the entry model before checking advertised or adapter routes."""
+    url = client.base + "/$metadata"
+    with report.record_requests("entry_metadata", url) if report else nullcontext():
+        metadata, schema = capture_entry(client)
+    if report is not None:
+        report.routes[url]["format"] = "edmx"
+        report.add_references(parse_metadata(metadata.content, url), url)
+        report.add_links(metadata, url)
+    else:
+        client.enrich(schema)
+    survey(client, mode, schema, report)
+
+
+def capture_entry(client: CaptureClient) -> tuple[requests.Response, dict]:
+    """Save the original XML and inventory, then return them for route discovery."""
     metadata = client.get(
         "metadata", "/$metadata", headers={"Accept": "application/xml"}, save=False
     )
@@ -233,8 +265,7 @@ def capture(client: CaptureClient, mode: str) -> None:
     )
     client.checkpoint()
     client.write("schema.json", schema)
-    client.enrich(schema)
-    survey(client, mode, schema)
+    return metadata, schema
 
 
 def planned_probes(collections: Iterable[dict]) -> Iterator[dict]:
@@ -253,7 +284,9 @@ def planned_probes(collections: Iterable[dict]) -> Iterator[dict]:
         yield probe
 
 
-def survey(client: CaptureClient, mode: str, schema: dict) -> None:
+def survey(
+    client: CaptureClient, mode: str, schema: dict, report: MetadataSurvey | None = None
+) -> None:
     """Checkpoint route observations as the service survey progresses."""
     probes = list(planned_probes(schema["entity_sets"])) if mode == "full" else []
     summary: dict[str, Any] = {
@@ -279,15 +312,23 @@ def survey(client: CaptureClient, mode: str, schema: dict) -> None:
         return response
 
     try:
-        service = get(
-            "service",
-            "/",
-            headers={"Accept": "application/json, application/atomsvc+xml;q=0.8"},
-            save=True,
-        )
+        url = client.base + "/"
+        with report.record_requests("service_document", url) if report else nullcontext():
+            service = get(
+                "service",
+                "/",
+                headers={"Accept": "application/json, application/atomsvc+xml;q=0.8"},
+                save=True,
+            )
         summary["service_document_status"] = service.status_code
         if service.status_code == 200:
-            listing = service_listing(service.content, document_url=client.base + "/")
+            listing = service_listing(service.content, document_url=url)
+            if report is not None:
+                report.add_links(service, url)
+                if listing is not None:
+                    report.add_listing(listing, url)
+                else:
+                    report.routes[url]["reason"] = "unrecognized_service_document"
             resources = listing.resources if listing else None
             partial = bool(listing and listing.has_continuation)
             if partial:
@@ -300,6 +341,15 @@ def survey(client: CaptureClient, mode: str, schema: dict) -> None:
                 for probe in probes:
                     if probe["state"] == "pending" and (probe["name"] in names or not partial):
                         probe["listed_in_service_document"] = probe["name"] in names
+
+        if report is not None:
+            client.write("summary.json", summary)
+            for route in client.metadata_routes(schema):
+                report.add(route, url, "adapter_route")
+            if "adapter" in client.context:
+                with report.record_requests("adapter"):
+                    client.enrich(schema)
+            report.run()
 
         for probe in probes:
             if probe["state"] == "skipped":
@@ -429,8 +479,8 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
         default="full",
         help=(
             "Use check to capture the schema metadata and service document. "
-            "Use full to also probe eligible entity sets and navigation properties with $top=0 "
-            "and record HTTP statuses (default: %(default)s)"
+            "Use full to follow metadata links, write metadata-report.json, and probe eligible "
+            "entity sets and navigation properties with $top=0 (default: %(default)s)"
         ),
     )
     parser.add_argument(

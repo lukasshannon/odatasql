@@ -10,8 +10,8 @@ import tempfile
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import urljoin
 
+from odatasql.http import join_service_url
 from odatasql.sqlite.render.diagram import markdown_diagram
 from odatasql.sqlite.render.html_view import schema_html
 
@@ -20,6 +20,7 @@ from ..capture.manifest import (
     CHOICE_FILE,
     METADATA_FILE,
     captured_choices,
+    captured_references,
     choice_inventory,
     metadata_source,
     read_manifest,
@@ -115,17 +116,25 @@ def compile_recipe(
             file=sys.stderr,
         )
     metadata_uri = metadata_uri or captured_uri or "$metadata"
+    captured = (
+        captured_references(metadata, manifest)
+        if directory and captured_uri == metadata_uri
+        else {}
+    )
     references = {}
     for uri, filename in references_from_files:
-        source = urljoin(metadata_uri, uri)
+        source = join_service_url(metadata_uri, uri)
         if source in references:
             raise ValueError(f"Duplicate --reference mapping: {source}")
         references[source] = Path(filename).read_bytes()
-    model = Model(content, references=references, metadata_uri=metadata_uri)
+    model = Model(content, references=references, metadata_uri=metadata_uri, captured=captured)
     inputs: dict[str, str | dict[str, str]] = {"metadata": digest}
-    if references:
+    used_references = {
+        uri: raw for uri, raw in (captured | references).items() if uri in model.documents
+    }
+    if used_references:
         inputs["references"] = {
-            uri: hashlib.sha256(raw).hexdigest() for uri, raw in sorted(references.items())
+            uri: hashlib.sha256(raw).hexdigest() for uri, raw in sorted(used_references.items())
         }
     companion = None
     if relationships or index.exists():

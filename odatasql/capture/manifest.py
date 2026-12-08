@@ -14,6 +14,7 @@ from .json_input import decode_capture_json
 
 CHOICE_FILE = "choices.json"
 METADATA_FILE = "raw/metadata.xml"
+METADATA_REPORT = "metadata-report.json"
 
 
 def read_manifest(directory: Path) -> dict | None:
@@ -93,6 +94,46 @@ def captured_choices(directory: Path, manifest: dict | None) -> tuple[dict, str 
     if not isinstance(catalog, dict):
         raise ValueError("Expected a choice catalog keyed by entity and property")
     return catalog, digest
+
+
+def captured_references(directory: Path, manifest: dict | None) -> dict[str, bytes]:
+    """Read automatically captured EDMX only from verified, confined manifest entries."""
+    references: dict[str, bytes] = {}
+    if manifest is None:
+        return references
+    for record in manifest["requests"]:
+        if "csdl_uri" not in record:
+            continue
+        uri = record["csdl_uri"]
+        filename = record.get("file")
+        if (
+            record.get("label") != "metadata-route"
+            or record.get("method") != "GET"
+            or record.get("status") != 200
+            or record.get("saved") != "raw"
+            or not isinstance(uri, str)
+            or uri in references
+            or not isinstance(filename, str)
+            or not filename.startswith("raw/")
+        ):
+            raise ValueError("Invalid CSDL reference in capture manifest")
+        path = directory / filename
+        raw_dir = directory / "raw"
+        if (
+            not path.resolve().is_relative_to(raw_dir.resolve())
+            or not path.resolve().is_relative_to(directory.resolve())
+            or path.is_symlink()
+            or not path.is_file()
+        ):
+            raise ValueError(f"Missing or unsafe captured CSDL reference: {uri}")
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != record.get("sha256") or digest != record.get("saved_sha256"):
+            raise ValueError(f"Captured CSDL reference differs from the manifest: {uri}")
+        if len(data) != record.get("bytes") or len(data) != record.get("saved_bytes"):
+            raise ValueError(f"Captured CSDL reference length differs from the manifest: {uri}")
+        references[uri] = data
+    return references
 
 
 def choice_inventory(

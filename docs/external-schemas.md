@@ -1,6 +1,6 @@
 # Compile with external schema documents
 
-When v4 metadata refers to types in another document, pass each referenced URI and its local XML file with `--reference URI FILE`. Use `--metadata-uri` to identify the original entry document when resolving relative links.
+When v4 metadata refers to types in another document, full capture downloads available XML references and the compiler uses the verified files offline. For a standalone document or a reference that capture could not fetch, pass the referenced URI and its local XML file with `--reference URI FILE`. An explicit file takes precedence over a captured file at the same URI. Use `--metadata-uri` to identify the original entry document when resolving relative links.
 
 ```sh
 python -m odatasql.sqlite catalog.xml --metadata-uri 'https://example.org/catalog/$metadata' \

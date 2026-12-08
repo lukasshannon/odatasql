@@ -9,7 +9,7 @@ python -m odatasql.sqlite captures/catalog --out build/catalog
 
 For supplementary request headers, use repeatable `--header NAME:VALUE` for public values and `--prompt-header NAME` or `--header-stdin` for secrets. Capture ignores Requests environment settings by default. Use `--trust-env` to opt into proxy, CA bundle and netrc configuration. Use `odatasql fetch` to capture and populate with the same credentials. [Population and request examples](populate.md)
 
-Check mode (`--mode check`) reads the service document and XML metadata. Full mode (the default) also tests declared collection and navigation routes with empty queries and records their HTTP statuses. Captures include the original XML, a structured inventory, and a request manifest.
+Check mode (`--mode check`) reads the service document and XML metadata. Full mode (the default) also follows metadata references and tests declared collection and navigation routes with empty queries. Captures include the original XML, a structured inventory, and a request manifest.
 
 Both modes record the service document's resource listing under `advertised_resources` in `summary.json`. JSON listings retain the supplied names, kinds and URLs. For entries with a URL, `resolved_url` gives its address after applying the nearest OData context URL or the service document URL. AtomPub listings retain the original collection link in `url` and its absolute address in `resolved_url`. Relative links use the service document URL and any enclosing `xml:base` declarations. An empty list means the response page lists no resources. A null value means the successful response could not be interpreted. For a named listing, each eligible full-mode probe records `listed_in_service_document` alongside its actual HTTP result. When a JSON listing advertises a continuation, the summary records `service_document_has_continuation`. The survey records positive matches on that page and leaves membership unknown for unseen sets. An unlisted set can still be reachable.
 
@@ -25,11 +25,24 @@ Full mode probes collection routes. A legacy default container can expose an inh
 
 Each EDMX reference needs a `Uri` and at least one `edmx:Include` or `edmx:IncludeAnnotations`. If a linked declaration names a missing type, the compiler reports the expected source URI and qualified name. A dependency's annotation selectors apply to the schemas it contributes. If no applicable selector or schema reference uses a supplied file, the compiler reports its URI as unused. [OASIS CSDL references](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_Reference)
 
-For a capture directory, the compiler checks the XML against the metadata response hash in `manifest.json` before publishing the recipe. It uses the recorded request URL to resolve relative schema references, including `xml:base`. The inventory lists those references in `schema.json` with their resolved URIs and include declarations. Supply the corresponding local files with `--reference URI FILE` for offline compilation. An explicit `--metadata-uri` overrides the base URL.
+For a capture directory, the compiler checks the XML against the metadata response hash in `manifest.json` before publishing the recipe. It uses the recorded request URL to resolve relative schema references, including `xml:base`. The inventory lists the entry document's references in `schema.json` with their resolved URIs and include declarations. Compilation uses saved XML references from a full capture. Supply any missing XML with `--reference URI FILE`. An explicit `--metadata-uri` overrides the base URL and requires explicit reference files if it differs from the captured URL.
 
 After saving valid metadata, the crawler checkpoints `summary.json` before each service, collection and navigation request. The summary records completed HTTP statuses, planned navigation probes and the active route. If the request budget runs out, retries fail or you press Ctrl+C, the partial capture retains that summary. Its `current_request.manifest_offset` is the zero-based index of the first possible attempt in `manifest.json`. A request can have zero recorded attempts.
 
 A finished survey can include HTTP errors. For example, a collection returning 403 has probe state `http_error` and its navigation probes are skipped. A survey that stops early has `survey_status: incomplete`, with later eligible sets still marked `pending`. The compiler can still compile verified XML from an interrupted survey. For a running or incomplete capture, it records that status in `mapping.json` and displays a notice on stderr and in `schema.html`. For a standalone or intentionally edited document, pass the XML file directly.
+
+## Full capture and metadata report
+
+```sh
+odatasql capture --service-url https://example.org/catalog/ --mode full --out captures/catalog
+odatasql compile captures/catalog --out build/catalog
+```
+
+Full capture follows EDMX references recursively, including annotation-only references. It checks the service document's metadata context and explicit metadata entries, follows related service documents and their listing pages, and checks HTTP `Link` targets with `describedby` or `service-desc` relations. The selected adapter can declare extra routes. A repeated URL is checked once and the report retains the links that led to it. [OData service documents](https://docs.oasis-open.org/odata/odata-json-format/v4.01/os/odata-json-format-v4.01-os.html#sec_ServiceDocument) · [IANA link relations](https://www.iana.org/assignments/link-relations/link-relations.xhtml)
+
+Open `metadata-report.json` for each check's URL, discovery sources, state, HTTP status, and zero-based attempt indices into `manifest.json`. A saved EDMX includes its file path and SHA-256 digest. `discovery_status: complete` means all discovered routes were handled, including routes with errors. If the budget runs out or capture is interrupted, the report in the partial capture distinguishes attempted routes from pending ones. Core metadata and adapter enrichment retain their existing failure rules.
+
+Discovered requests share the capture's delay, retry policy, and request budget. Cross-origin checks are anonymous and use a separate HTTP session. Redirects are recorded as failures. Generic capture checks advertised links and the selected adapter's routes. Unadvertised vendor endpoints need an adapter. The survey can follow references in JSON CSDL responses, and the SQLite compiler requires XML CSDL for schema inputs.
 
 ## Dataverse Choices
 
@@ -40,7 +53,7 @@ odatasql capture --service-url https://YOUR-ORG.crm.dynamics.com/api/data/v9.2/ 
 odatasql compile captures/dataverse --out build/dataverse
 ```
 
-The adapter matches table definitions to EDMX entity sets and retrieves local and global choices, multi-select choices, two-option fields, state, and status. It preserves every returned language label and its locale ID. Both capture modes use the same adapter, credential, retry policy, delay, and request budget. Large organizations may need a higher `--max-requests`. [Dataverse metadata queries](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/query-metadata-web-api)
+The adapter matches table definitions to EDMX entity sets and retrieves local and global choices, multi-select choices, two-option fields, state, and status. It preserves every returned language label and its locale ID. Both capture modes use the same adapter, credential, retry policy, delay, and request budget. Full mode also probes `RelationshipDefinitions` and `GlobalOptionSetDefinitions` and lists the adapter's definition and attribute requests in the metadata report. Large organizations may need a higher `--max-requests`. [Dataverse metadata queries](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/query-metadata-web-api)
 
 The adapter requests the Dataverse global metadata version on each Choice metadata query. If two responses report different versions, the capture stops before replacing the previous snapshot. Rerun the command after the schema changes finish. When the service omits the version, the adapter still checks column names against the table inventory. If it must reread a partially expanded attribute list, each previously observed column must reappear with the same Dataverse type, even if the service returns the columns in a different order. [Dataverse response annotations](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/compose-http-requests-handle-errors)
 
