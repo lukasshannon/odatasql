@@ -4,31 +4,93 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
+import json
+import math
 import re
 import sqlite3
-import sys
 import tempfile
-from collections.abc import Iterator, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from getpass import getpass
 from pathlib import Path
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 
-from odatasql.capture.generic import inventory
+from odatasql.capture.client import retry_after
+from odatasql.capture.generic import inventory, service_root
 from odatasql.capture.json_input import decode_capture_json
-from odatasql.capture.manifest import METADATA_FILE, metadata_source, read_manifest
+from odatasql.capture.manifest import CHOICE_FILE, METADATA_FILE, metadata_source, read_manifest
 from odatasql.edm import PRIMITIVES, Binary, Spatial, Stream
+from odatasql.http import (
+    MAX_RETRY_WAIT,
+    RequestBudgetExceeded,
+    RequestFailure,
+    RequestOptions,
+    add_request_arguments,
+    join_service_url,
+    preserve_request_settings,
+    read_request_options,
+)
+from odatasql.sqlite.population_output import publish_population, repair_references
 from odatasql.sqlite.recipe import compile_recipe
 from odatasql.sqlite.storage.columns import CANONICAL_KEY_TYPES, q
 
+__all__ = [
+    "populate",
+    "page_rows",
+    "flat_records",
+    "inferred_keys",
+    "resolve_keys",
+    "identity",
+    "insert_record",
+    "encode_field",
+]
 
-def page_rows(session: requests.Session, url: str, limit: int) -> Iterator[dict]:
+
+class PopulationHTTP:
+    """Send bounded, paced requests across all entity-set and navigation pages."""
+
+    def __init__(self, session: requests.Session, delay: float, max_requests: int | None) -> None:
+        self.session = session
+        self.delay = delay
+        self.max_requests = max_requests
+        self.requests = 0
+
+    def get(
+        self, url: str, *, timeout: tuple[int, int], allow_redirects: bool
+    ) -> requests.Response:
+        """Retry only rate-limited and unavailable responses, with sanitized errors."""
+        wait = self.delay
+        for attempt in range(3):
+            if self.max_requests is not None and self.requests >= self.max_requests:
+                raise RequestBudgetExceeded("Population request budget reached.")
+            if wait:
+                try:
+                    time.sleep(wait)
+                except (OverflowError, OSError) as exc:
+                    raise RequestBudgetExceeded(
+                        "Population delay exceeds the platform sleep range."
+                    ) from exc
+            self.requests += 1
+            try:
+                response = self.session.get(url, timeout=timeout, allow_redirects=allow_redirects)
+            except requests.RequestException as exc:
+                raise RequestFailure(f"HTTP request failed ({type(exc).__name__}).") from None
+            if response.status_code not in (429, 503) or attempt == 2:
+                return response
+            wait = max(
+                self.delay,
+                min(MAX_RETRY_WAIT, retry_after(response.headers.get("Retry-After")) or 2**attempt),
+            )
+            response.close()
+        raise AssertionError("The retry loop always returns a response or raises.")
+
+
+def page_rows(session: requests.Session | PopulationHTTP, url: str, limit: int) -> Iterator[dict]:
     """Follow opaque continuations on the same collection route without redirecting."""
     original = urlsplit(url)
     seen: set[str] = set()
@@ -44,9 +106,19 @@ def page_rows(session: requests.Session, url: str, limit: int) -> Iterator[dict]
             raise ValueError("The service repeated a continuation URL.")
         seen.add(url)
         with session.get(url, timeout=(15, 60), allow_redirects=False) as response:
+            if response.status_code == 401:
+                raise RequestFailure("HTTP 401: token expired or refused.", status=401)
             if response.status_code != 200:
-                raise ValueError(f"Entity-set request returned HTTP {response.status_code}.")
-            page = decode_capture_json(response.content, "Entity-set response", exact_numbers=True)
+                raise RequestFailure(
+                    f"Entity-set request returned HTTP {response.status_code}.",
+                    status=response.status_code,
+                )
+            try:
+                page = decode_capture_json(
+                    response.content, "Entity-set response", exact_numbers=True
+                )
+            except ValueError:
+                raise ValueError("Invalid entity-set JSON response.") from None
         if not isinstance(page, dict):
             raise ValueError("Expected an OData JSON entity-set response.")
         if isinstance(page.get("d"), dict):
@@ -56,7 +128,9 @@ def page_rows(session: requests.Session, url: str, limit: int) -> Iterator[dict]
         else:
             rows = page.get("value")
             links = [
-                key for key in ("@odata.nextLink", "@nextLink", "odata.nextLink") if key in page
+                key
+                for key in ("@odata.nextLink", "@nextLink", "odata.nextLink", "__next")
+                if key in page
             ]
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Expected a collection of OData entity records.")
@@ -65,7 +139,7 @@ def page_rows(session: requests.Session, url: str, limit: int) -> Iterator[dict]
             return
         if len(links) != 1 or not isinstance(page[links[0]], str) or not page[links[0]].strip():
             raise ValueError("Invalid OData collection continuation.")
-        url = urljoin(url, page[links[0]])
+        url = join_service_url(url, page[links[0]])
     raise ValueError("Entity-set page limit reached before the last page.")
 
 
@@ -165,14 +239,16 @@ class InferredForeignKey:
     source_role: str
     collection: bool
 
-    def targets(self, session: requests.Session, url: str, row: dict, limit: int) -> Iterator[dict]:
+    def targets(
+        self, session: requests.Session | PopulationHTTP, url: str, row: dict, limit: int
+    ) -> Iterator[dict]:
         """Read expanded records, including a continuation scoped to this navigation."""
         if self.navigation not in row:
             raise ValueError(f"The service omitted expanded navigation {self.navigation}.")
         value = row[self.navigation]
         links = [
             row[self.navigation + suffix]
-            for suffix in ("@odata.nextLink", "@nextLink", "odata.nextLink")
+            for suffix in ("@odata.nextLink", "@nextLink", "odata.nextLink", "__next")
             if self.navigation + suffix in row
         ]
         if isinstance(value, dict) and self.collection and "results" in value:
@@ -196,7 +272,7 @@ class InferredForeignKey:
             return
         if len(links) != 1 or not isinstance(links[0], str) or not links[0].strip():
             raise ValueError("Invalid expanded collection continuation.")
-        continuation = urljoin(url, links[0])
+        continuation = join_service_url(url, links[0])
         source, target = urlsplit(url), urlsplit(continuation)
         route = re.escape(source.path) + r"\([^/]+\)/" + re.escape(self.navigation)
         if (source.scheme, source.netloc) != (target.scheme, target.netloc) or not re.fullmatch(
@@ -206,33 +282,52 @@ class InferredForeignKey:
         yield from page_rows(session, continuation, limit)
 
 
-def inferred_keys(report: dict, sets: list[tuple[str, dict]]) -> list[InferredForeignKey]:
+def inferred_keys(
+    report: dict, sets: list[tuple[str, dict]], *, unresolved: list[dict] | None = None
+) -> list[InferredForeignKey]:
     """Select a usable expansion direction for each inferred foreign key."""
     routes = {entity["table"]: name for name, entity in sets}
     result = []
     for relation in report["relationships"]:
-        if relation["mapping"] != "inferred":
-            if relation.get("inferred_key_columns"):
-                raise ValueError("Population does not yet support partially inferred foreign keys.")
-            continue
         principal_type, dependent_type = relation["principal"], relation["dependent"]
+        principal = report["entities"][principal_type]
+        dependent = report["entities"][dependent_type]
+        if dependent["table"] not in routes:
+            continue
+        if relation["mapping"] != "inferred" and not relation.get("inferred_key_columns"):
+            continue
         candidates = []
         for source, role in relation["navigation_sources"].items():
             owner = dependent_type if role == "dependent" else principal_type
-            if source.startswith(owner + ".") and source.removeprefix(owner + ".").isidentifier():
-                candidates.append((role, owner, source.removeprefix(owner + ".")))
-        if not candidates:
-            raise ValueError(f"No root navigation can resolve relationship {relation['id']}.")
-        role, owner, navigation = min(candidates)
-        source_table = report["entities"][owner]["table"]
-        if source_table not in routes:
-            raise ValueError(f"No root entity set can resolve relationship {relation['id']}.")
+            source_route = routes.get(report["entities"][owner]["table"])
+            prefix = owner + "."
+            navigation = source.removeprefix(prefix)
+            if source_route and source.startswith(prefix) and navigation.isidentifier():
+                candidates.append((role, source_route, navigation))
+        columns = relation["sql_columns"]
+        if relation["mapping"] != "inferred":
+            generated = set(relation["inferred_key_columns"])
+            columns = [(child, parent) for child, parent in columns if child in generated]
+        if not candidates or principal["table"] not in routes:
+            reason = "no selected root navigation can resolve the relationship"
+            if unresolved is None:
+                raise ValueError(f"{relation['id']}: {reason}.")
+            unresolved.append(
+                {
+                    "relationship": relation["id"],
+                    "table": dependent["table"],
+                    "columns": [child for child, _ in columns],
+                    "reason": reason,
+                }
+            )
+            continue
+        role, route, navigation = min(candidates)
         result.append(
             InferredForeignKey(
-                report["entities"][dependent_type],
-                report["entities"][principal_type],
-                relation["sql_columns"],
-                routes[source_table],
+                dependent,
+                principal,
+                columns,
+                route,
                 navigation,
                 role,
                 relation["multiplicities"][0 if role == "dependent" else 1] == "*",
@@ -241,46 +336,98 @@ def inferred_keys(report: dict, sets: list[tuple[str, dict]]) -> list[InferredFo
     return result
 
 
+def expanded_keys(
+    session: requests.Session | PopulationHTTP,
+    base: str,
+    plan: InferredForeignKey,
+    limit: int,
+    *,
+    legacy: bool,
+) -> tuple[dict[tuple, dict[str, object]], str, set[tuple]]:
+    """Resolve a single relationship independently of every other expansion."""
+    rows: dict[tuple, dict[str, object]] = {}
+    parent_fields = {
+        field["column"]: (name, field) for name, field in plan.principal["properties"].items()
+    }
+    url = base + quote(plan.source_route, safe="") + "?" + urlencode({"$expand": plan.navigation})
+    source = plan.dependent if plan.source_role == "dependent" else plan.principal
+    seen: set[tuple] = set()
+    for row in page_rows(session, url, limit):
+        source_key = identity(source, row, legacy=legacy)
+        if source_key in seen:
+            raise ValueError("Expanded entity-set pages repeated a root record.")
+        seen.add(source_key)
+        for target in plan.targets(session, url, row, limit):
+            child, parent = (row, target) if plan.source_role == "dependent" else (target, row)
+            key = identity(plan.dependent, child, legacy=legacy)
+            values = rows.setdefault(key, {})
+            for child_column, parent_column in plan.columns:
+                name, field = parent_fields[parent_column]
+                if name not in parent or parent[name] is None:
+                    raise ValueError("An expanded principal is missing a referenced key.")
+                value = encode_field(field, parent[name], legacy=legacy)
+                if values.setdefault(child_column, value) != value:
+                    raise ValueError("Expanded navigations assign conflicting foreign keys.")
+    return rows, source["table"], seen
+
+
 def resolve_keys(
-    session: requests.Session,
+    session: requests.Session | PopulationHTTP,
     base: str,
     plans: list[InferredForeignKey],
     limit: int,
     *,
     legacy: bool,
+    unresolved: list[dict] | None = None,
 ) -> tuple[dict[str, dict[tuple, dict[str, object]]], dict[str, set[tuple]]]:
-    """Index foreign keys and record the root identities observed by expansions."""
+    """Index foreign keys and discard a failed expansion as a unit in skip mode."""
     by_table: dict[str, dict[tuple, dict[str, object]]] = {}
     observed: dict[str, set[tuple]] = {}
     for plan in plans:
-        table = by_table.setdefault(plan.dependent["table"], {})
-        parent_fields = {
-            field["column"]: (name, field) for name, field in plan.principal["properties"].items()
-        }
-        url = (
-            base + quote(plan.source_route, safe="") + "?" + urlencode({"$expand": plan.navigation})
-        )
-        source = plan.dependent if plan.source_role == "dependent" else plan.principal
-        seen: set[tuple] = set()
-        for row in page_rows(session, url, limit):
-            source_key = identity(source, row, legacy=legacy)
-            if source_key in seen:
-                raise ValueError("Expanded entity-set pages repeated a root record.")
-            seen.add(source_key)
-            for target in plan.targets(session, url, row, limit):
-                child, parent = (row, target) if plan.source_role == "dependent" else (target, row)
-                key = identity(plan.dependent, child, legacy=legacy)
-                values = table.setdefault(key, {})
-                for child_column, parent_column in plan.columns:
-                    name, field = parent_fields[parent_column]
-                    if name not in parent or parent[name] is None:
-                        raise ValueError("An expanded principal is missing a referenced key.")
-                    value = encode_field(field, parent[name], legacy=legacy)
-                    if values.setdefault(child_column, value) != value:
-                        raise ValueError("Expanded navigations assign conflicting foreign keys.")
-        if observed.setdefault(source["table"], seen) != seen:
-            raise ValueError("Expanded queries returned different root records for the same table.")
+        table_name = plan.dependent["table"]
+        table = by_table.setdefault(table_name, {})
+        try:
+            rows, source_table, seen = expanded_keys(session, base, plan, limit, legacy=legacy)
+            if source_table in observed and observed[source_table] != seen:
+                raise ValueError("Expanded queries returned different root entities.")
+            for key, values in rows.items():
+                prior = table.get(key, {})
+                if any(
+                    column in prior and prior[column] != value for column, value in values.items()
+                ):
+                    raise ValueError("Expanded navigations assign conflicting foreign keys.")
+        except (RequestFailure, ValueError, TypeError, KeyError) as exc:
+            if (
+                unresolved is None
+                or isinstance(exc, RequestBudgetExceeded)
+                or (isinstance(exc, RequestFailure) and exc.status == 401)
+            ):
+                raise
+            unresolved.append(
+                {
+                    "source_set": plan.source_route,
+                    "navigation": plan.navigation,
+                    "table": table_name,
+                    "columns": [child for child, _ in plan.columns],
+                    **report_failure(exc),
+                }
+            )
+            continue
+        observed[source_table] = seen
+        for key, values in rows.items():
+            table.setdefault(key, {}).update(values)
     return by_table, observed
+
+
+def report_failure(exc: Exception) -> dict:
+    """Produce an actionable error category without retaining untrusted messages."""
+    if isinstance(exc, RequestFailure) and exc.status is not None:
+        return {"reason": "HTTP request failed", "http_status": exc.status}
+    if isinstance(exc, sqlite3.IntegrityError):
+        return {"reason": "SQLite row constraint failed"}
+    if isinstance(exc, (ValueError, TypeError, KeyError)):
+        return {"reason": "Invalid or inconsistent service data", "error_type": type(exc).__name__}
+    return {"reason": type(exc).__name__}
 
 
 def insert_record(
@@ -307,102 +454,290 @@ def insert_record(
     )
 
 
-def populate(capture: Path, out: Path, *, token: str, page_limit: int) -> int:
-    """Compile and load a new database, publishing it only after integrity checks pass."""
-    if out.exists() or out.is_symlink():
-        raise ValueError("Choose a new SQLite output file.")
-    if page_limit < 1:
-        raise ValueError("The page limit must be positive.")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    metadata = (capture / METADATA_FILE).read_bytes()
-    uri, state = metadata_source(
-        read_manifest(capture), hashlib.sha256(metadata).hexdigest(), len(metadata)
+def load_set(
+    db: sqlite3.Connection,
+    http: PopulationHTTP,
+    name: str,
+    entity: dict,
+    base: str,
+    page_limit: int,
+    *,
+    legacy: bool,
+    references: dict[tuple, dict[str, object]],
+    expected: set[tuple] | None,
+    generated: set[str],
+) -> int:
+    """Load a set atomically inside the outer transaction."""
+    db.execute("SAVEPOINT population_set")
+    try:
+        count = 0
+        empty = dict.fromkeys(generated)
+        seen = set()
+        for row in page_rows(http, base + quote(name, safe=""), page_limit):
+            key = identity(entity, row, legacy=legacy)
+            seen.add(key)
+            inferred = {**empty, **references.get(key, {})}
+            insert_record(db, entity, row, inferred, legacy=legacy)
+            count += 1
+        if expected is not None and seen != expected:
+            raise ValueError("Expanded and unexpanded queries disagree on root records.")
+        if references.keys() - seen:
+            raise ValueError("Expanded navigations reference missing dependent records.")
+    except Exception:
+        db.execute("ROLLBACK TO population_set")
+        raise
+    finally:
+        db.execute("RELEASE population_set")
+    return count
+
+
+def populate(
+    capture: Path,
+    out: Path,
+    *,
+    token: str = "",
+    page_limit: int = 1000,
+    request_options: RequestOptions | None = None,
+    delay: float = 0,
+    max_requests: int | None = None,
+    on_error: str = "abort",
+    include: Sequence[str] = (),
+    exclude: Sequence[str] = (),
+    repair_missing_references: bool = False,
+    replace: bool = False,
+    session: requests.Session | None = None,
+    session_factory: Callable[[], requests.Session] | None = None,
+    service_url: str | None = None,
+) -> int:
+    """Compile and populate a SQLite snapshot, returning the final loaded row count.
+
+    Supply either a complete capture or a local EDMX file and service URL. The
+    caller owns a supplied session. Sessions returned by the factory are closed.
+    """
+    started = datetime.now(timezone.utc).isoformat()
+    if out.is_symlink() or out.exists() and (not replace or not out.is_file()):
+        raise ValueError("Choose a new SQLite output file or use --replace.")
+    if capture.is_dir():
+        inputs = [
+            capture / name
+            for name in (METADATA_FILE, CHOICE_FILE, "manifest.json", "raw/relationships.json")
+        ]
+    else:
+        inputs = [capture, capture.with_name("relationships.json")]
+    destinations = [
+        out,
+        *(out.with_name(out.name + suffix) for suffix in (".previous", ".report.json", ".lock")),
+    ]
+    if {file.resolve() for file in destinations} & {file.resolve() for file in inputs}:
+        raise ValueError("The database path would replace a population input.")
+    if page_limit < 1 or max_requests is not None and max_requests < 1:
+        raise ValueError("Page and request limits must be positive.")
+    if not math.isfinite(delay) or delay < 0:
+        raise ValueError("The request delay must be a finite nonnegative number.")
+    if on_error not in ("abort", "skip"):
+        raise ValueError("The population error mode must be abort or skip.")
+    try:
+        include_patterns = [re.compile(pattern) for pattern in include]
+        exclude_patterns = [re.compile(pattern) for pattern in exclude]
+    except re.error:
+        raise ValueError("Invalid entity-set selection regex.") from None
+    if token and request_options is not None:
+        raise ValueError("Supply credentials through token or request_options.")
+    if service_url is None:
+        metadata = (capture / METADATA_FILE).read_bytes()
+        uri, state = metadata_source(
+            read_manifest(capture), hashlib.sha256(metadata).hexdigest(), len(metadata)
+        )
+        if not uri or state != "complete" or not uri.endswith("/$metadata") or urlsplit(uri).query:
+            raise ValueError("Population requires a completed capture of a service metadata URL.")
+    else:
+        if not capture.is_file():
+            raise ValueError("--service-url with population requires a local metadata file.")
+        metadata = capture.read_bytes()
+        try:
+            uri = service_root(service_url) + "/$metadata"
+        except argparse.ArgumentTypeError as exc:
+            raise ValueError(str(exc)) from None
+    options = request_options or RequestOptions(
+        token, trust_env=session.trust_env if session else False
     )
-    if not uri or state != "complete" or not uri.endswith("/$metadata") or urlsplit(uri).query:
-        raise ValueError("Population requires a completed capture of a service metadata URL.")
-    if token and urlsplit(uri).scheme != "https":
+    if (
+        options.token or any(name.lower() == "authorization" for name in options.headers)
+    ) and urlsplit(uri).scheme != "https":
         raise ValueError("Use an HTTPS service when supplying a bearer token.")
     schema = inventory(metadata, metadata_uri=uri)
-    legacy = b"http://schemas.microsoft.com/ado/" in metadata
-    total = 0
+    legacy = any(
+        (item.get("namespace") or "").startswith("http://schemas.microsoft.com/ado/")
+        for item in schema["schemas"]
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    skipped: list[dict] = []
+    unresolved: list[dict] = []
+    loaded: list[dict] = []
+    report: dict = {
+        "started_at": started,
+        "service_url": options.redact(uri.removesuffix("$metadata")),
+    }
     with tempfile.TemporaryDirectory(dir=out.parent) as work:
         staging = Path(work)
-        report = compile_recipe(capture, staging / "recipe")
-        sets = flat_records(report, schema["entity_sets"])
-        plans = inferred_keys(report, sets)
+        recipe = compile_recipe(capture, staging / "recipe", metadata_uri=uri)
+        selected = []
+        for declaration in schema["entity_sets"]:
+            name = declaration["name"]
+            if (include_patterns and not any(p.search(name) for p in include_patterns)) or any(
+                p.search(name) for p in exclude_patterns
+            ):
+                skipped.append({"name": name, "reason": "excluded"})
+            else:
+                selected.append(declaration)
+        sets = flat_records(recipe, selected)
+        fallback = unresolved if on_error == "skip" or include or exclude else None
+        plans = inferred_keys(recipe, sets, unresolved=fallback)
         generated: dict[str, set[str]] = {}
         for plan in plans:
-            columns = generated.setdefault(plan.dependent["table"], set())
-            columns.update(child for child, _ in plan.columns)
+            generated.setdefault(plan.dependent["table"], set()).update(
+                child for child, _ in plan.columns
+            )
         database = staging / "data.sqlite"
-        with requests.Session() as session, closing(sqlite3.connect(database)) as db:
-            session.trust_env = False
-            session.headers["Accept"] = "application/json"
-            if token:
-                session.headers["Authorization"] = f"Bearer {token}"
+        context = (
+            preserve_request_settings(session)
+            if session is not None
+            else (session_factory or requests.Session)()
+        )
+        with context as active_session, closing(sqlite3.connect(database)) as db:
+            if request_options is not None or session is None and session_factory is None:
+                options.configure(active_session)
+            elif options.token:
+                RequestOptions(token, trust_env=active_session.trust_env).configure(active_session)
+            if active_session.headers.get("Accept") in (None, "*/*"):
+                active_session.headers["Accept"] = "application/json"
+            http = PopulationHTTP(active_session, delay, max_requests)
             db.executescript((staging / "recipe/schema.sql").read_text(encoding="utf8"))
-            for setting, value in report["required_pragmas"].items():
+            for setting, value in recipe["required_pragmas"].items():
                 db.execute(f"PRAGMA {setting} = {value}")
             with db:
                 db.execute("BEGIN")
                 db.execute("PRAGMA defer_foreign_keys = ON")
                 base = uri.removesuffix("$metadata")
-                inferred, observed = resolve_keys(session, base, plans, page_limit, legacy=legacy)
+                inferred, observed = resolve_keys(
+                    http, base, plans, page_limit, legacy=legacy, unresolved=fallback
+                )
+                for item in unresolved:
+                    generated.setdefault(item["table"], set()).update(item["columns"])
                 for name, entity in sets:
                     table = entity["table"]
-                    records = inferred.pop(table, {})
-                    expected = observed.get(table)
-                    empty = dict.fromkeys(generated.get(table, ()))
-                    for row in page_rows(session, base + quote(name, safe=""), page_limit):
-                        key = identity(entity, row, legacy=legacy)
-                        if expected is not None:
-                            if key not in expected:
-                                raise ValueError(
-                                    "Expanded and unexpanded queries disagree on root records."
-                                )
-                            expected.remove(key)
-                        references = {**empty, **records.pop(key, {})}
-                        insert_record(db, entity, row, references, legacy=legacy)
-                        total += 1
-                    if expected:
-                        raise ValueError(
-                            "Expanded and unexpanded queries disagree on root records."
+                    try:
+                        count = load_set(
+                            db,
+                            http,
+                            name,
+                            entity,
+                            base,
+                            page_limit,
+                            legacy=legacy,
+                            references=inferred.get(table, {}),
+                            expected=observed.get(table),
+                            generated=generated.get(table, set()),
                         )
-                    if records:
-                        raise ValueError(
-                            "Expanded navigations reference missing dependent records."
-                        )
-                if inferred:
-                    raise ValueError(
-                        "Expanded navigations reference a table without a root entity set."
-                    )
+                    except (RequestFailure, sqlite3.Error, ValueError, TypeError) as exc:
+                        if (
+                            on_error != "skip"
+                            or isinstance(exc, RequestBudgetExceeded)
+                            or (isinstance(exc, RequestFailure) and exc.status == 401)
+                        ):
+                            raise
+                        skipped.append({"name": name, **report_failure(exc)})
+                        continue
+                    loaded.append({"name": name, "table": table, "rows": count})
+                repairs = repair_references(db) if repair_missing_references else {}
                 if db.execute("PRAGMA foreign_key_check").fetchone():
                     raise ValueError("The service rows violate the generated foreign keys.")
                 if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError("The generated database failed its integrity check.")
-        os.link(database, out)
-    return total
+                for item in loaded:
+                    item["rows"] = db.execute(
+                        f"SELECT count(*) FROM {q(item['table'])}"
+                    ).fetchone()[0]
+            report.update(
+                loaded_sets=loaded,
+                skipped_sets=skipped,
+                repairs=repairs,
+                unresolved_relationships=unresolved,
+                request_count=http.requests,
+            )
+        publish_population(database, out, report, replace=replace)
+    return sum(item["rows"] for item in loaded)
+
+
+def add_population_arguments(parser: argparse.ArgumentParser) -> None:
+    """Register population switches shared by populate and fetch."""
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--max-pages-per-set", type=int, default=1000)
+    parser.add_argument("--delay", type=float, default=0)
+    parser.add_argument("--max-requests", type=int)
+    parser.add_argument("--on-error", choices=("abort", "skip"), default="abort")
+    parser.add_argument("--include", action="append", default=[], metavar="REGEX")
+    parser.add_argument("--exclude", action="append", default=[], metavar="REGEX")
+    parser.add_argument("--repair-references", action="store_true")
+    parser.add_argument("--replace", action="store_true")
+
+
+def run_population(
+    parser: argparse.ArgumentParser,
+    source: Path,
+    args: argparse.Namespace,
+    options: RequestOptions,
+    *,
+    service_url: str | None = None,
+) -> None:
+    """Run the shared population CLI and summarize the report."""
+    try:
+        rows = populate(
+            source,
+            args.out,
+            page_limit=args.max_pages_per_set,
+            request_options=options,
+            delay=args.delay,
+            max_requests=args.max_requests,
+            on_error=args.on_error,
+            include=args.include,
+            exclude=args.exclude,
+            repair_missing_references=args.repair_references,
+            replace=args.replace,
+            service_url=service_url,
+        )
+    except requests.RequestException as exc:
+        parser.exit(1, f"Population failed during an HTTP request ({type(exc).__name__}).\n")
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, RequestFailure) as exc:
+        parser.exit(1, f"Population failed: {options.redact(str(exc))}\n")
+    report_path = args.out.with_name(args.out.name + ".report.json")
+    report = json.loads(report_path.read_bytes())
+    print(f"Rows loaded: {rows}\nDatabase: {args.out}\nReport: {report_path}")
+    for table, changes in report["repairs"].items():
+        print(
+            f"{table}: {changes['cleared']} references cleared, {changes['dropped']} rows dropped"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Populate a new SQLite database from a saved capture and its live service."""
+    """Populate a new SQLite database from saved metadata and its live service."""
     parser = argparse.ArgumentParser(prog="odatasql populate", description=main.__doc__)
-    parser.add_argument("capture", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--max-pages-per-set", type=int, default=1000)
-    auth = parser.add_mutually_exclusive_group()
-    auth.add_argument("--prompt-token", action="store_true")
-    auth.add_argument("--token-stdin", action="store_true")
+    parser.add_argument("capture", type=Path, nargs="?")
+    parser.add_argument("--metadata", type=Path)
+    parser.add_argument("--service-url")
+    add_population_arguments(parser)
+    add_request_arguments(parser)
     args = parser.parse_args(argv)
-    token = ""
-    if args.prompt_token or args.token_stdin:
-        token = (getpass("Bearer token: ") if args.prompt_token else sys.stdin.readline()).strip()
-        if not token:
-            parser.error("The bearer token was empty.")
+    if args.capture is not None:
+        if args.metadata is not None or args.service_url is not None:
+            parser.error("Use either a capture directory or --metadata FILE --service-url URL.")
+        source = args.capture
+    elif args.metadata is not None and args.service_url is not None:
+        source = args.metadata
+    else:
+        parser.error("Supply a capture directory or --metadata FILE --service-url URL.")
     try:
-        rows = populate(args.capture, args.out, token=token, page_limit=args.max_pages_per_set)
-    except requests.RequestException as exc:
-        parser.exit(1, f"Population failed during an HTTP request ({type(exc).__name__}).\n")
-    except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
-        parser.exit(1, f"Population failed: {exc}\n")
-    print(f"Rows loaded: {rows}\nDatabase: {args.out}")
+        options = read_request_options(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    run_population(parser, source, args, options, service_url=args.service_url)

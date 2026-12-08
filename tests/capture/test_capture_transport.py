@@ -115,20 +115,15 @@ def test_retry_after_uses_utc_for_http_dates(
 
 
 @pytest.mark.parametrize("delay", ["9" * 40, "9" * 400])
-def test_unrepresentable_retry_delay_stops_before_another_request(
+def test_unrepresentable_retry_delay_is_capped(
     client_and_waits: ClientFixture, monkeypatch: pytest.MonkeyPatch, delay: str
 ) -> None:
-    client, _ = client_and_waits
-    calls = replies(monkeypatch, client, (429, {"Retry-After": delay}, b"busy"))
+    client, waits = client_and_waits
+    calls = replies(monkeypatch, client, (429, {"Retry-After": delay}, b"busy"), (200, {}, b"ok"))
 
-    def sleep(seconds: float) -> None:
-        if seconds >= 1e30:
-            raise OverflowError("platform sleep overflow")
-
-    monkeypatch.setattr(transport.time, "sleep", sleep)
-    with pytest.raises(transport.StopBackup, match="delay"):
-        client.get("metadata", "/$metadata")
-    assert len(calls) == 1
+    assert client.get("metadata", "/$metadata").status_code == 200
+    assert len(calls) == 2
+    assert waits == [1, 60]
     assert json.loads((client.out / "manifest.json").read_bytes())["requests"][0]["status"] == 429
 
 

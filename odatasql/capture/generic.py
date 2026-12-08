@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import getpass
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator, Sequence
@@ -15,6 +13,7 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
+from odatasql.http import RequestOptions, add_request_arguments, read_request_options
 from odatasql.schema.containers import (
     container_base,
     container_members,
@@ -353,6 +352,7 @@ def capture_service(
     max_requests: int,
     token: str = "",
     adapter: str | None = None,
+    request_options: RequestOptions | None = None,
 ) -> Path:
     """Survey a service in staging and publish the capture when the survey completes."""
     if mode not in ("check", "full"):
@@ -367,18 +367,18 @@ def capture_service(
         raise ValueError("Choose a new output directory or a previous capture.")
     if adapter is not None and adapter not in ADAPTERS:
         raise ValueError(f"Unknown capture adapter: {adapter}")
+    if token and request_options is not None:
+        raise ValueError("Supply credentials through token or request_options.")
+    options = request_options or RequestOptions(token)
+    options.values()
     client_type = ADAPTERS[adapter] if adapter else CaptureClient
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=out.name + ".incomplete-", dir=out.parent))
     client = client_type(service_url, staging, delay, max_requests)
     if adapter:
         client.context["adapter"] = adapter
-    client.session.trust_env = (
-        False  # Anonymous requests must not acquire ambient netrc credentials.
-    )
-    if token:
-        client.session.headers["Authorization"] = f"Bearer {token}"
     try:
+        client.configure(options)
         capture(client, mode)
         client.checkpoint("complete")
     except (
@@ -398,7 +398,7 @@ def capture_service(
         if isinstance(exc, KeyboardInterrupt):
             raise KeyboardInterrupt(f"Capture interrupted. {recovery}") from exc
         reason = f"Capture failed ({type(exc).__name__})." if isinstance(exc, OSError) else str(exc)
-        raise RuntimeError(f"{reason} {recovery}") from exc
+        raise RuntimeError(f"{options.redact(reason)} {recovery}") from None
     else:
         try:
             publish(staging, out)
@@ -448,23 +448,13 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
         default=2000,
         help="request budget including retries (default: %(default)s)",
     )
-    auth = parser.add_mutually_exclusive_group()
-    auth.add_argument("--prompt-token", action="store_true", help="prompt for a bearer token")
-    auth.add_argument(
-        "--token-stdin", action="store_true", help="read a bearer token from standard input"
-    )
+    add_request_arguments(parser)
     args = parser.parse_args(argv)
     try:
         validate_limits(args.delay, args.max_requests)
+        options = read_request_options(args)
     except ValueError as exc:
         parser.error(str(exc))
-    token = ""
-    if args.prompt_token or args.token_stdin:
-        token = (
-            getpass.getpass("Bearer token: ") if args.prompt_token else sys.stdin.readline()
-        ).strip()
-        if not token:
-            parser.error("The bearer token was empty.")
     try:
         out = capture_service(
             args.service_url,
@@ -472,7 +462,7 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
             mode=args.mode,
             delay=args.delay,
             max_requests=args.max_requests,
-            token=token,
+            request_options=options,
             adapter=args.adapter,
         )
     except KeyboardInterrupt as exc:

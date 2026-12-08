@@ -1,0 +1,42 @@
+# Populate and compare schemas
+
+Use `odatasql fetch` to capture metadata and populate a database in one invocation. It forwards credentials to both phases after one prompt.
+
+```sh
+odatasql fetch --service-url https://example.org/odata/ --out build/catalog.db \
+  --capture-out build/capture --prompt-token --prompt-header X-Workspace \
+  --header 'OData-Version:4.0' --delay 2 --max-requests 1000 \
+  --exclude '^(Credentials|Tokens)$' --on-error skip --repair-references
+```
+
+Use `--header NAME:VALUE` for repeatable non-secret headers. Use `--prompt-header NAME` for secret values or `--header-stdin` to read `NAME:VALUE` lines until EOF. If you combine `--token-stdin` and `--header-stdin`, supply the bearer token on the first line. Explicit request headers are excluded from capture evidence and population reports. The metadata phase controls its request-specific `Accept` header so it can read XML metadata.
+
+Run `odatasql populate CAPTURE --out DATABASE` to populate from a complete capture. With a local EDMX, run `odatasql populate --metadata MODEL.edmx --service-url URL --out DATABASE`. Population has no configured pacing delay or global request budget by default. Use `--delay` for a minimum wait before each attempt and `--max-requests` for a budget that includes retries. Fetch uses the same explicit budget across both phases. Population retries HTTP 429 and 503 up to three attempts, with a server-directed wait capped at 60 seconds. HTTP 401 stops the whole run.
+
+Capture, fetch and populate default to ignoring environment proxy, CA bundle and netrc settings. Opt in with `--trust-env` to use the normal Requests environment, including `HTTPS_PROXY` and `REQUESTS_CA_BUNDLE`.
+
+## Partial loads
+
+`--on-error abort` is the default. Use `--on-error skip` to roll back a failing entity set while retaining other sets. This also lets a failed inferred navigation expansion leave missing nullable foreign keys empty while loading the entity set without expansion. Rows that require unavailable inferred values can cause their set to be skipped. `--include REGEX` and `--exclude REGEX` match set names. Repeat either flag to match more patterns. Exclusion wins.
+
+By default, dangling references prevent publication. With `--repair-references`, the loader clears an orphaned relationship only when all of its columns are nullable and outside the primary key. Otherwise it drops the affected rows. It repeats the process as needed, then runs SQLite foreign-key and integrity checks. The sibling `DATABASE.report.json` records loaded counts, skips, unresolved inferred relationships, per-table repairs, request count, and start time. Review it before using a partial snapshot.
+
+Use `--replace` to publish a completed snapshot over an existing database while keeping the prior database at `DATABASE.previous`. Close the database first. A failed load leaves the existing database in place.
+
+## Legacy JSON and schema changes
+
+The loader reads paginated v3 JSON Light in full, minimal and no-metadata forms as well as verbose JSON. Use a custom `Accept` header if your service requires explicit negotiation.
+
+```sh
+odatasql populate build/capture --out build/catalog.db \
+  --header 'Accept:application/json;odata=verbose'
+odatasql diff previous.edmx build/capture
+```
+
+The v3 `annotation:StoreGeneratedPattern="Identity"` property annotation is retained in `mapping.json` under `store_generated_pattern` and in the raw facets. Population uses the key value supplied by the service.
+
+The diff command accepts EDMX files, capture directories or generated recipes and reports changes to tables, columns, SQLite foreign keys and mapped relationships in JSON.
+
+## Python API
+
+`odatasql.populate.populate()` accepts `session=` for a caller-owned Requests session or `session_factory=` for sessions the loader closes. The population module also exposes `page_rows`, `flat_records`, `inferred_keys`, `resolve_keys`, `identity`, `insert_record`, and `encode_field`.

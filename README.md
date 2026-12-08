@@ -2,9 +2,9 @@
 
 Generate SQLite tables from OData XML metadata. The compiler runs offline and accepts either an EDMX file or a directory produced by the optional capture command.
 
-## Version 1.0 scope
+## Supported scope
 
-Version 1.0 compiles OData XML metadata into an offline SQLite recipe on Python 3.12+ and SQLite 3.38+. Entity types map to typed tables, structural properties to columns or owned tables, and supported navigations to foreign keys or link tables. The compiler also produces a property-by-property HTML report, a schema diagram, and a machine-readable mapping. The population command can load paged JSON entity sets when the model has closed, keyed, scalar entities and foreign keys supplied by declared properties or expanded navigations. [Storage model](docs/storage.md)
+ODataSQL compiles OData XML metadata into an offline SQLite recipe on Python 3.12+ and SQLite 3.38+. Entity types map to typed tables, structural properties to columns or owned tables, and supported navigations to foreign keys or link tables. The compiler also produces a property-by-property HTML report, a schema diagram, and a machine-readable mapping. The population command can load paged JSON entity sets when the model has closed, keyed, scalar entities and foreign keys supplied by declared properties or expanded navigations. [Storage model](docs/storage.md)
 
 The optional crawler captures a service definition for offline use. Selecting the Dataverse adapter adds Choice values and localized labels to the SQLite recipe and HTML report. Release tests cover the adapter with simulated Dataverse responses. [Capture guide](docs/capture.md#dataverse-choices)
 
@@ -20,7 +20,7 @@ cd odatasql
 python -m venv .venv
 ```
 
-Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Run `python -m pip install .`. You can also install the wheel attached to the GitHub release with `python -m pip install odatasql-1.0.0-py3-none-any.whl`.
+Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Run `python -m pip install .`. You can also install the wheel attached to the GitHub release with `python -m pip install PATH_TO_RELEASE_WHEEL`.
 
 ## Quick start
 
@@ -44,7 +44,7 @@ odatasql populate build/capture --out build/populated.db
 sqlite3 build/populated.db "PRAGMA foreign_key_check;" "PRAGMA integrity_check;"
 ```
 
-Pass `--prompt-token` or `--token-stdin` again if the service requires authentication. Population uses conventional entity-set routes and follows same-route pagination. For an inferred foreign key, the loader expands a single-valued navigation from the dependent set when available. It otherwise expands the inverse navigation on the principal set and indexes the related identities, including composite keys. The output must be a new file. It is published after every entity set has loaded and SQLite integrity checks have passed. Models with collections, singletons, inheritance, open types, link tables, partially inferred relationships or unsupported primitive representations still require a separate loader.
+Pass `--prompt-token` or `--token-stdin` again if the service requires authentication. Population uses conventional entity-set routes and follows same-route pagination. For an inferred foreign key, the loader expands a single-valued navigation from the dependent set when available. It otherwise expands the inverse navigation on the principal set and indexes the related identities, including composite keys. The default publishes a new file after all selected entity sets load and SQLite integrity checks pass. Use `odatasql fetch` for one credential prompt, or opt into partial loads and safe replacement. [Population guide](docs/populate.md) Models with collections, singletons, inheritance, open types, link tables, partially inferred relationships or unsupported primitive representations still require a separate loader.
 
 Try a fully offline example using fictional inventory data.
 

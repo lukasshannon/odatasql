@@ -14,11 +14,12 @@ from email.utils import parsedate_to_datetime
 from itertools import count
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import requests
 
 from .._files import rename_directory
+from ..http import MAX_RETRY_WAIT, RequestOptions
 
 LOGGER = logging.getLogger(__name__)
 RETRY_STATUSES = {429, 502, 503, 504}
@@ -40,9 +41,7 @@ def retry_after(value: str | None) -> float:
     value = value.strip(" \t")
     if re.fullmatch(r"[0-9]+", value):
         seconds = float(value)
-        if not math.isfinite(seconds):
-            raise StopBackup("Retry-After delay exceeds the supported range.")
-        return seconds
+        return min(seconds, MAX_RETRY_WAIT)
     try:
         retry_at = parsedate_to_datetime(value)
         if retry_at.tzinfo is None:
@@ -76,6 +75,9 @@ class CaptureClient:
         self.cooldown = 0
         self.started = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.session = requests.Session()
+        self.session.trust_env = False
+        self.options = RequestOptions()
+        self.custom_headers: dict[str, str] = {}
         self.context: dict[str, object] = {"service_url": self.base, **self.capture_metadata}
         self.manifest: list[dict] = []
         self.hashes: dict[str, str] = {}
@@ -98,14 +100,25 @@ class CaptureClient:
         )
 
     metadata_collections: frozenset[str] = frozenset()
-    required_auth_headers = {"authorization"}
 
     def enrich(self, schema: dict) -> None:
         """Allow a selected service adapter to save additional metadata before the route survey."""
 
+    def configure(self, options: RequestOptions) -> None:
+        """Apply request options while excluding custom headers from the manifest."""
+        options.configure(self.session)
+        self.options = options
+        self.custom_headers = options.values()
+
     def safe_headers(self, headers: Mapping[str, str]) -> dict[str, str]:
         """Remove authentication and cookie headers before recording request evidence."""
-        return {k: v for k, v in headers.items() if k.lower() not in SECRET_HEADERS}
+        hidden = SECRET_HEADERS | {name.lower() for name in self.custom_headers}
+        return {k: self.options.redact(v) for k, v in headers.items() if k.lower() not in hidden}
+
+    def safe_url(self, url: str) -> str:
+        """Keep the metadata source URL and scrub credentials from query parameters."""
+        parts = urlsplit(url)
+        return urlunsplit(parts._replace(query=self.options.redact(parts.query)))
 
     # Requests
 
@@ -158,7 +171,9 @@ class CaptureClient:
                     "label": label,
                     "method": method,
                     "url": url,
-                    "query_parameters": query,
+                    "query_parameters": {
+                        key: self.options.redact(value) for key, value in query.items()
+                    },
                     "status": None,
                     "refused": refusal,
                     "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -175,19 +190,31 @@ class CaptureClient:
             except OverflowError as exc:
                 raise StopBackup("Request delay exceeds the platform sleep range.") from exc
             self.cooldown = 0
-            prepared = self.session.prepare_request(requests.Request(method, url, headers=headers))
+            request_headers = requests.structures.CaseInsensitiveDict(self.custom_headers)
+            request_headers.update(headers or {})
+            prepared = self.session.prepare_request(
+                requests.Request(method, url, headers=request_headers)
+            )
             entry = {
                 "label": label,
                 "attempt": attempt + 1,
                 "wait_seconds": wait_seconds,
                 "method": method,
-                "url": prepared.url,
-                "query_parameters": query,
+                "url": self.safe_url(prepared.url or url),
+                "query_parameters": {
+                    key: self.options.redact(value) for key, value in query.items()
+                },
                 "request_headers": self.safe_headers(prepared.headers),
                 "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             }
             try:
-                r = self.session.send(prepared, timeout=(15, 60), allow_redirects=False)
+                if self.session.trust_env:
+                    settings = self.session.merge_environment_settings(url, {}, None, None, None)
+                    r = self.session.send(
+                        prepared, timeout=(15, 60), allow_redirects=False, **settings
+                    )
+                else:
+                    r = self.session.send(prepared, timeout=(15, 60), allow_redirects=False)
             except requests.RequestException as e:
                 # Exception strings can contain credentials; record only the class.
                 entry.update(status=None, error=type(e).__name__, file=None)
@@ -202,7 +229,11 @@ class CaptureClient:
                 continue
             entry.update(
                 status=r.status_code,
-                content_type=r.headers.get("Content-Type"),
+                content_type=(
+                    self.options.redact(r.headers["Content-Type"])
+                    if "Content-Type" in r.headers
+                    else None
+                ),
                 bytes=len(r.content),
                 sha256=hashlib.sha256(r.content).hexdigest(),
                 response_headers=self.safe_headers(r.headers),
@@ -238,15 +269,16 @@ class CaptureClient:
             finally:
                 self.manifest.append(entry)
                 self.checkpoint()
-            LOGGER.info("%s %s %s", r.status_code, method, path)
-            credentials = self.required_auth_headers <= {k.lower() for k in prepared.headers}
-            if r.status_code == 401 and credentials:
-                raise Unauthorized(f"{label}: HTTP 401. The token is invalid or expired.")
+            LOGGER.info("%s %s %s", r.status_code, method, self.options.redact(path))
+            if r.status_code == 401:
+                raise Unauthorized(f"{label}: HTTP 401. The token is expired or refused.")
             self.failures = self.failures + 1 if r.status_code >= 500 else 0
             if self.failures >= 3:
                 raise StopBackup("Three consecutive network/service failures; stopping.")
             if r.status_code == 429 or r.status_code >= 500:
-                self.cooldown = max(10 * 2**attempt, retry_after(r.headers.get("Retry-After")))
+                self.cooldown = min(
+                    MAX_RETRY_WAIT, max(10 * 2**attempt, retry_after(r.headers.get("Retry-After")))
+                )
             if r.status_code not in RETRY_STATUSES:
                 return r
             if attempt == 2:

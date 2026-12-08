@@ -95,6 +95,7 @@ jobs:
           done
           python -I -m pytest -q --import-mode=importlib \
             "$GITHUB_WORKSPACE/tests/capture/test_dataverse.py" \
+            "$GITHUB_WORKSPACE/tests/output/test_population_workflow.py" \
             "$GITHUB_WORKSPACE/tests/output/test_html_view.py" \
             "$GITHUB_WORKSPACE/tests/output/test_schema_diagram.py" \
             "$GITHUB_WORKSPACE/tests/relationships/test_nonkey_constraints.py" \

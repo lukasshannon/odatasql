@@ -858,6 +858,11 @@ def render_schema(
                     "required": required,
                     "notes": descriptor.notes,
                 }
+                annotation = (
+                    "{http://schemas.microsoft.com/ado/2009/02/edm/annotation}StoreGeneratedPattern"
+                )
+                if annotation in prop.attrib:
+                    properties[name]["store_generated_pattern"] = prop.attrib[annotation]
                 if descriptor.key_codec:
                     properties[name]["key_codec"] = descriptor.key_codec
                 if guard is not None:

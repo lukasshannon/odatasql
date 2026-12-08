@@ -32,6 +32,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "compile", help="Generate schema.sql, mapping.json and both schema diagrams."
     )
     commands.add_parser("populate", help="Load supported entity sets into a new SQLite database.")
+    commands.add_parser("fetch", help="Capture and populate using one set of credentials.")
+    commands.add_parser("diff", help="Compare tables, columns and relationships in two schemas.")
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         parser.print_help()
@@ -49,6 +51,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .populate import main as populate
 
         populate(args[1:])
+    elif command == "fetch":
+        from .fetch import main as fetch
+
+        fetch(args[1:])
+    elif command == "diff":
+        from .diff import main as diff
+
+        diff(args[1:])
     elif command == "compile":
         from .sqlite.__main__ import main as compile_command
 

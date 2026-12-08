@@ -6,9 +6,10 @@ import hashlib
 import re
 from collections.abc import Iterable, Iterator
 from itertools import chain
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from odatasql.edm import Int32, Int64, require_unicode_text
+from odatasql.http import join_service_url
 
 from ..client import CaptureClient
 from ..json_input import decode_capture_json
@@ -239,7 +240,7 @@ class DataverseClient(CaptureClient):
             link = continuation(page)
             if link is None:
                 return
-            next_url = urlsplit(urljoin(self.base + path, link))
+            next_url = urlsplit(join_service_url(self.base + path, link))
             root = urlsplit(self.base)
             if (next_url.scheme, next_url.netloc, next_url.path) != (
                 root.scheme,
@@ -259,7 +260,7 @@ class DataverseClient(CaptureClient):
             return attribute_types(records(expanded, f"{logical}.Attributes"), logical)
 
         expected = urlsplit(self.base + path)
-        target = urlsplit(urljoin(self.base + "/EntityDefinitions", link))
+        target = urlsplit(join_service_url(self.base + "/EntityDefinitions", link))
         prefix = records(expanded, f"{logical}.Attributes")
         if (
             isinstance(expanded, list)
