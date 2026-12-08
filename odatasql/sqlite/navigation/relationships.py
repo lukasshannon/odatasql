@@ -168,12 +168,21 @@ def value_columns(
             )
 
 
+def guarded_reference_column(table: Table, relationship: str, column: str, guard: str) -> str:
+    """Null one foreign-key component when the source navigation is absent."""
+    name = table.relationship_column_names.claim(f"@reference/{relationship}")
+    expression = f"CASE WHEN {q(guard)} THEN {q(column)} END"
+    table.comparison_columns[name] = f"{q(name)} ANY AS ({expression}) VIRTUAL"
+    return name
+
+
 def constrain_related_values(
     model: Model,
     principal: Table,
     dependent: Table,
     keys: list[tuple[str, str]],
     values: list[tuple[str, str]],
+    reference_columns: list[str],
 ) -> list[dict]:
     """Add foreign keys that check additional property equalities on the identified target row."""
     groups: list[dict[str, str]] = []
@@ -193,7 +202,7 @@ def constrain_related_values(
                 groups.append({target: source})
     for group in groups:
         targets = names([*(principal.column_names[p] for _, p in keys), *group])
-        sources = names([*(dependent.column_names[c] for c, _ in keys), *group.values()])
+        sources = names([*reference_columns, *group.values()])
         unique = f"UNIQUE ({targets})"
         if unique not in principal.constraints:
             principal.constraints.append(unique)
@@ -436,13 +445,14 @@ def install_dependent_delete(
     shared: set[str],
     key_table: Table,
     trigger_names: SqlNames,
+    reference_columns: list[str],
 ) -> None:
     """Act on the live entity identified by the deleted row's complete, old foreign key."""
     principal, dependent = rel.storage_ends()
     target, source = tables[principal.type], tables[dependent.type]
     action = rel.on_dependent_delete
     keys = names(target.column_names[parent] for _, parent in pairs)
-    old_values = ", ".join("OLD." + q(source.column_names[child]) for child, _ in pairs)
+    old_values = ", ".join("OLD." + q(column) for column in reference_columns)
     where = f"({keys}) = (SELECT {old_values})"
     source_clause = f"FROM {q(target.name)} AS t0"
     qualified_keys = ", ".join("t0." + q(target.column_names[parent]) for _, parent in pairs)

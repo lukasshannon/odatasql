@@ -352,15 +352,14 @@ def enforce_path_bindings(
             present = "1"
         else:
             edge = dependent
+            columns = relation.get("foreign_key_columns", relation["sql_columns"])
             endpoints = {
-                "principal": endpoint_identity(principal, relation["sql_columns"]),
+                "principal": endpoint_identity(principal, columns),
                 "dependent": Identity(
                     edge, {key: f"edge.{q(edge.column_names[key])}" for key in edge.key}
                 ),
             }
-            present = " AND ".join(
-                f"edge.{q(child)} IS NOT NULL" for child, _ in relation["sql_columns"]
-            )
+            present = " AND ".join(f"edge.{q(child)} IS NOT NULL" for child, _ in columns)
         source = endpoints[role]
         target = endpoints["principal" if role == "dependent" else "dependent"]
         sql = Conditions(entity_tables, ancestry)

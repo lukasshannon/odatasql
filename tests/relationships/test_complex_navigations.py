@@ -24,6 +24,7 @@ def catalog(
     properties: str = '<Property Name="Links" Type="S.Links"/>',
     container: str = "",
     reference_facets: str = "",
+    label_properties: str = "",
 ) -> Model:
     return Model(
         f"""<edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
@@ -34,7 +35,7 @@ def catalog(
         <Property Name="Id" Type="Edm.Int32" Nullable="false"/>{properties}</EntityType>
         <EntityType Name="Label"><Key><PropertyRef Name="Name"/><PropertyRef Name="Region"/></Key>
         <Property Name="Name" Type="Edm.String" Nullable="false"/>
-        <Property Name="Region" Type="Edm.Int32" Nullable="false"/></EntityType>
+        <Property Name="Region" Type="Edm.Int32" Nullable="false"/>{label_properties}</EntityType>
         <EntityType Name="SpecialLabel" BaseType="S.Label"/>
         {container}</Schema></edmx:DataServices></edmx:Edmx>"""
     )
@@ -527,6 +528,194 @@ def test_binding_through_a_property_declared_on_a_complex_subtype(
                 ("Catalog.Priority",),
             )
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("collection", [False, True])
+@pytest.mark.parametrize("scoped", [False, True])
+@pytest.mark.parametrize("nullable", [False, True])
+def test_complex_subtype_navigation_enforces_declared_key_and_target_set(
+    collection: bool, scoped: bool, nullable: bool
+) -> None:
+    value_type = "Collection(S.Base)" if collection else "S.Base"
+    field_nullable = "true" if nullable else "false"
+    other_set = '<EntitySet Name="Other" EntityType="S.Label"/>' if scoped else ""
+    model = catalog(
+        "",
+        label_properties='<Property Name="Qualifier" Type="Edm.String"/>',
+        properties=f'<Property Name="Details" Type="{value_type}" Nullable="false"/>',
+        container=f"""
+        <ComplexType Name="Base">
+          <Property Name="Code" Type="Edm.String" Nullable="{field_nullable}"/>
+          <Property Name="Qualifier" Type="Edm.String"/>
+        </ComplexType>
+        <ComplexType Name="KeyPart"><Property Name="Region" Type="Edm.Int32" Nullable="{field_nullable}"/></ComplexType>
+        <ComplexType Name="Linked" BaseType="S.Base">
+          <Property Name="KeyPart" Type="S.KeyPart" Nullable="false"/>
+          <NavigationProperty Name="Label" Type="S.Label" Nullable="{field_nullable}">
+            <ReferentialConstraint Property="Code" ReferencedProperty="Name"/>
+            <ReferentialConstraint Property="KeyPart/Region" ReferencedProperty="Region"/>
+            <ReferentialConstraint Property="Qualifier" ReferencedProperty="Qualifier"/>
+          </NavigationProperty>
+        </ComplexType>
+        <EntityContainer Name="Service">
+          <EntitySet Name="Items" EntityType="S.Item">
+            <NavigationPropertyBinding Path="Details/S.Linked/Label" Target="Preferred"/>
+          </EntitySet>
+          <EntitySet Name="Preferred" EntityType="S.Label"/>{other_set}
+        </EntityContainer>""",
+    )
+    sql, report = compile_model(model, model.relationships())
+    (rule,) = report["path_binding_enforcement"]
+    assert rule["declared_path"] == "Details/S.Linked/Label"
+    (location,) = report["complex_navigations"]["Catalog.Linked.Label"]["locations"]
+    (details,) = [value for value in report["structured_properties"] if "type_column" in value]
+    (property_,) = details["subtype_properties"]
+    owner_table = details["owner_table"]
+    properties = (
+        report["collections"][0]["item_properties"]
+        if collection
+        else report["entities"]["Catalog.Item"]["properties"]
+    )
+    code_column = properties[f"{details['property']}/Code"]["column"]
+    region_column = properties[f"{property_['path']}/Region"]["column"]
+    qualifier_column = properties[f"{details['property']}/Qualifier"]["column"]
+    pairs = dict(location["sql_columns"])
+    assert pairs[code_column] == "Name"
+    assert pairs[region_column] == "Region"
+    assert any(
+        entry["target"] == "Catalog.Linked/Label" and entry["status"] == "mapped"
+        for entry in report["coverage"]["features"]
+    )
+
+    assert location["value_constraints"] == [
+        {
+            "dependent": f"{details['property']}/Qualifier",
+            "principal": "Qualifier",
+            "columns": [qualifier_column, "Qualifier"],
+        }
+    ]
+    label = report["entities"]["Catalog.Label"]
+    scope = label.get("set_column")
+    preferred = {scope: "Catalog.Service/Preferred"} if scoped else {}
+
+    def write(
+        db: sqlite3.Connection,
+        key: int,
+        runtime: str | None,
+        code: str | None,
+        region: int | None,
+        origin: str = "Preferred",
+        qualifier: str = "match",
+    ) -> None:
+        owner = {"Id": key}
+        if collection:
+            insert(db, "Item", owner)
+            (layout,) = report["collections"]
+            owner = {source: owner[parent] for source, parent in layout["owner_reference"]}
+            owner[layout["position"]] = 0
+        values = {
+            **owner,
+            details["type_column"]: runtime,
+            code_column: code,
+            region_column: region,
+            qualifier_column: qualifier,
+        }
+        if scope and runtime and region is not None:
+            values[next(child for child, parent in pairs.items() if parent == scope)] = (
+                "Catalog.Service/" + origin
+            )
+        insert(db, owner_table, values)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            insert(
+                db,
+                label["table"],
+                {**preferred, "Name": "Shared", "Region": 7, "Qualifier": "match"},
+            )
+            insert(
+                db,
+                label["table"],
+                {**preferred, "Name": "OtherCode", "Region": 8, "Qualifier": "match"},
+            )
+            if scoped:
+                insert(
+                    db,
+                    label["table"],
+                    {
+                        scope: "Catalog.Service/Other",
+                        "Name": "Shared",
+                        "Region": 7,
+                        "Qualifier": "match",
+                    },
+                )
+            # A base value can use Code even when it is not a key in the target table.
+            write(db, 1, None, "LocalOnly", None, qualifier="local")
+            write(db, 2, "Catalog.Linked", "Shared", 7)
+            if nullable:
+                write(db, 7, "Catalog.Linked", None, None)
+        if scoped:
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+                write(db, 3, "Catalog.Linked", "Shared", 7, "Other")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            write(db, 4, "Catalog.Linked", "Shared", 8)
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"), db:
+            write(db, 5, None, "Shared", 7)
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            write(db, 6, "Catalog.Linked", "Shared", 7, qualifier="wrong")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            db.execute(
+                f"UPDATE {q(owner_table)} SET {q(code_column)} = 'LocalOnly'"
+                f" WHERE {q(details['type_column'])} = 'Catalog.Linked' AND {q(code_column)} = 'Shared'"
+            )
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_subtype_navigation_cascade_leaves_base_values_without_a_reference() -> None:
+    model = catalog(
+        "",
+        properties='<Property Name="Details" Type="S.Base" Nullable="false"/>',
+        container="""
+        <ComplexType Name="Base">
+          <Property Name="Code" Type="Edm.String" Nullable="false"/>
+          <Property Name="Region" Type="Edm.Int32" Nullable="false"/>
+        </ComplexType>
+        <ComplexType Name="Linked" BaseType="S.Base">
+          <NavigationProperty Name="Label" Type="S.Label" Nullable="false">
+            <ReferentialConstraint Property="Code" ReferencedProperty="Name"/>
+            <ReferentialConstraint Property="Region" ReferencedProperty="Region"/>
+            <OnDelete Action="Cascade"/>
+          </NavigationProperty>
+        </ComplexType>
+        <EntityContainer Name="Service">
+          <EntitySet Name="Items" EntityType="S.Item">
+            <NavigationPropertyBinding Path="Details/S.Linked/Label" Target="Labels"/>
+          </EntitySet>
+          <EntitySet Name="Labels" EntityType="S.Label"/>
+        </EntityContainer>""",
+    )
+    sql, report = compile_model(model, model.relationships())
+    (value,) = report["structured_properties"]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            insert(db, "Label", {"Name": "Shared", "Region": 7})
+            insert(db, "Item", {"Id": 1, "Details__Code": "Shared", "Details__Region": 7})
+            insert(
+                db,
+                "Item",
+                {
+                    "Id": 2,
+                    "Details__Code": "Shared",
+                    "Details__Region": 7,
+                    value["type_column"]: "Catalog.Linked",
+                },
+            )
+            db.execute("DELETE FROM Item WHERE Id = 1")
+            assert db.execute("SELECT Name FROM Label").fetchall() == [("Shared",)]
+            db.execute("DELETE FROM Item WHERE Id = 2")
+            assert db.execute("SELECT Name FROM Label").fetchall() == []
 
 
 def test_ordinary_and_containment_navigations_share_a_target_type() -> None:

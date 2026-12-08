@@ -189,6 +189,7 @@ class PropertyMappings:
                         )
                     )
 
+        self.subtype_navigations: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
         targets = chain(
             report.get("containment_targets", {}).values(),
             report.get("complex_navigations", {}).values(),
@@ -196,6 +197,9 @@ class PropertyMappings:
         for target in targets:
             for location in target.get("locations", ()):
                 owner, path = location["owner_table"], location["property"]
+                if subtype := location.get("declaring_subtype"):
+                    parent, _, name = path.rsplit("/", 2)
+                    self.subtype_navigations[owner, parent].add((subtype, name))
                 if "link_table" in location:
                     for key, endpoint in (
                         ("owner_columns", owner),
@@ -345,21 +349,7 @@ class PropertyMappings:
             self.used_complex.add(base)
             for member in edm_children(self.model.elements[base]):
                 if member.tag.endswith("}NavigationProperty"):
-                    name = member.attrib["Name"]
-                    fields = [
-                        field
-                        for table in tables
-                        for field in self.columns.get((table, path + "/" + name), ())
-                    ]
-                    yield MappingRow(
-                        prefix + "/" + name,
-                        member.attrib["Type"] + property_facets(self.model, member),
-                        tuple(dict.fromkeys(fields)),
-                        self.property_note(
-                            base, name, "Related entities are stored in their target table."
-                        ),
-                        declaration=f"{base}/{name}",
-                    )
+                    yield self.complex_navigation(base, member, tables, path, prefix)
                     continue
                 if not member.tag.endswith("}Property"):
                     continue
@@ -398,7 +388,38 @@ class PropertyMappings:
                 declaration_path=f"{owner}/{name}",
             )
 
+        subtype_navigations = {
+            navigation
+            for table in tables
+            for navigation in self.subtype_navigations.get((table, path), ())
+        }
+        for owner, name in sorted(subtype_navigations):
+            nav = next(
+                node
+                for node in edm_children(self.model.elements[owner], "NavigationProperty")
+                if node.attrib["Name"] == name
+            )
+            yield self.complex_navigation(
+                owner, nav, tables, f"{path}/{owner}", f"{prefix}/{owner}"
+            )
+
         yield from self.projected_rows(tables, path, prefix + "/")
+
+    def complex_navigation(
+        self, owner: str, nav: Element, tables: Sequence[str], path: str, prefix: str
+    ) -> MappingRow:
+        """Map a flattened navigation to its writable foreign-key or link-table columns."""
+        name = nav.attrib["Name"]
+        targets = dict.fromkeys(
+            target for table in tables for target in self.columns.get((table, f"{path}/{name}"), ())
+        )
+        return MappingRow(
+            f"{prefix}/{name}",
+            nav.attrib["Type"] + property_facets(self.model, nav),
+            tuple(targets),
+            self.property_note(owner, name, "Related entities are stored in their target table."),
+            declaration=f"{owner}/{name}",
+        )
 
     def property_note(self, owner: str, name: str, note: str = "") -> str:
         """Include declaration warnings wherever this property appears in the model."""

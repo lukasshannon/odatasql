@@ -17,6 +17,7 @@ from odatasql.sqlite.navigation.containment import containment_scopes
 from odatasql.sqlite.navigation.path_constraints import enforce_path_bindings
 from odatasql.sqlite.navigation.relationships import (
     constrain_related_values,
+    guarded_reference_column,
     install_delete_reset,
     install_dependent_delete,
     install_entity_cascade,
@@ -611,14 +612,29 @@ def map_relationships(
         pairs, values, inferred = relationship_fields(model, rel, principal_table, dependent_table)
         child_fields = [child for child, _ in pairs]
         parent_fields = [parent for _, parent in pairs]
-        if values:
-            entry["value_constraints"] = constrain_related_values(
-                model, principal_table, dependent_table, pairs, values
-            )
         if rel.pairs and any(p != SET_COLUMN for _, p in inferred):
             entry["inferred_key_columns"] = [dependent_table.column_names[c] for c, _ in inferred]
         child_columns = [dependent_table.column_names[k] for k in child_fields]
         parent_columns = [principal_table.column_names[k] for k in parent_fields]
+        source_guard = (
+            guard
+            if location and rel.navigation_sources[location.source_name] is dependent
+            else None
+        )
+        inherited_fields = (
+            location.inherited_constraint_fields if location and source_guard else frozenset()
+        )
+        conditional_guard = source_guard if inherited_fields else None
+        reference_columns = child_columns.copy()
+        if conditional_guard and inherited_fields.intersection(child_fields):
+            reference_columns[0] = guarded_reference_column(
+                dependent_table, rel.name, child_columns[0], conditional_guard
+            )
+            entry["foreign_key_columns"] = list(zip(reference_columns, parent_columns))
+        if values:
+            entry["value_constraints"] = constrain_related_values(
+                model, principal_table, dependent_table, pairs, values, reference_columns
+            )
         shared = {
             child
             for child, _ in [*pairs, *values]
@@ -638,17 +654,18 @@ def map_relationships(
                 for col, parent in zip(child_columns, parent_fields)
                 if parent != SET_COLUMN
             )
-            dependent_table.constraints.append(
-                f"CHECK (({q(scope_column)} IS NOT NULL) = ({present}))"
-            )
-        source_guard = (
-            guard
-            if location and rel.navigation_sources[location.source_name] is dependent
-            else None
-        )
+            check = f"({q(scope_column)} IS NOT NULL) = ({present})"
+            if conditional_guard:
+                check = f"NOT {q(conditional_guard)} OR ({check})"
+            dependent_table.constraints.append(f"CHECK ({check})")
         if source_guard:
-            absent = " AND ".join(f"{q(col)} IS NULL" for col in child_columns)
-            dependent_table.constraints.append(f"CHECK ({q(source_guard)} OR ({absent}))")
+            absent = " AND ".join(
+                f"{q(col)} IS NULL"
+                for field, col in zip(child_fields, child_columns, strict=True)
+                if field not in inherited_fields
+            )
+            if absent:
+                dependent_table.constraints.append(f"CHECK ({q(source_guard)} OR ({absent}))")
         if principal.multiplicity == "1":
             if source_guard:
                 # A required navigation is required only while its enclosing value exists.
@@ -667,7 +684,8 @@ def map_relationships(
                     f"{q(dependent_table.column_names[c])} IS NULL" for c in exclusive
                 )
                 present = " AND ".join(f"{q(col)} IS NOT NULL" for col in child_columns)
-                dependent_table.constraints.append(f"CHECK (({absent}) OR ({present}))")
+                applies = f"NOT {q(conditional_guard)} OR " if conditional_guard else ""
+                dependent_table.constraints.append(f"CHECK ({applies}({absent}) OR ({present}))")
         if location and guard and rel.navigation_sources[location.source_name] is principal:
             constrain_present_owner(
                 dependent_table, principal_table, list(zip(child_columns, parent_columns)), guard
@@ -681,7 +699,7 @@ def map_relationships(
                 scopes["dependent"] = location.owner_scope
             absent = " OR ".join(f"{q(col)} IS NULL" for col in child_columns)
             constrain_bound_sets(dependent_table, set_bindings, scopes, absent)
-        clause = f"FOREIGN KEY ({names(child_columns)}) REFERENCES {q(principal_table.name)} ({names(parent_columns)})"
+        clause = f"FOREIGN KEY ({names(reference_columns)}) REFERENCES {q(principal_table.name)} ({names(parent_columns)})"
         if rel.on_delete:
             sql_actions = {
                 "Cascade": "CASCADE",
@@ -707,7 +725,14 @@ def map_relationships(
                 entry["cascade_root_table"] = tables[next(model.lineage(dependent.type))].name
                 sql_action = "NO ACTION"
             if rel.on_delete in ("SetNull", "SetDefault") and install_delete_reset(
-                model, rel, principal_table, dependent_table, pairs, shared, values, reset_triggers
+                model,
+                rel,
+                principal_table,
+                dependent_table,
+                pairs,
+                shared,
+                values,
+                reset_triggers,
             ):
                 sql_action = "NO ACTION"
             clause += " ON DELETE " + sql_action
@@ -733,6 +758,7 @@ def map_relationships(
                 shared_targets,
                 tables[key_owners.get(principal.type, principal.type)],
                 reset_triggers,
+                reference_columns,
             )
         dependent_table.constraints.append(clause)
         if dependent.multiplicity != "*" and set(child_fields) != set(dependent_table.key):

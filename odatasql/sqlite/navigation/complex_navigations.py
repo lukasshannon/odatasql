@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from odatasql.schema.namespaces import edm_children
 from odatasql.sqlite.model import End, Model, Relation, multiplicity, navigation_fields
+from odatasql.sqlite.navigation.bindings import BindingPaths
 from odatasql.sqlite.storage.identifiers import SqlNames
 from odatasql.sqlite.storage.resources import SET_COLUMN
 from odatasql.sqlite.storage.structured import subtype_presence
@@ -31,6 +32,8 @@ class ComplexNavigation:
     binding_source: tuple[str, str] | None
     relation: Relation
     source_name: str
+    declaring_subtype: str | None
+    inherited_constraint_fields: frozenset[str]
 
     def mapping(self, relationship: dict, binding: dict | None = None) -> dict:
         """Expose each FK in referencing-to-referenced order, including both sides of a link."""
@@ -55,12 +58,19 @@ class ComplexNavigation:
                 result["on_delete"] = action
         else:
             result["foreign_key_on"] = "target" if role == "principal" else "owner"
-            for key in ("sql_columns", "value_constraints", "inverse_sql_columns"):
+            for key in (
+                "sql_columns",
+                "foreign_key_columns",
+                "value_constraints",
+                "inverse_sql_columns",
+            ):
                 if key in relationship:
                     result[key] = relationship[key]
             action_key = "on_delete" if role == "principal" else "on_dependent_delete"
             if action_key in relationship:
                 result["on_delete"] = relationship[action_key]
+        if self.declaring_subtype:
+            result["declaring_subtype"] = self.declaring_subtype
         if self.binding_source:
             result["source_type"], result["source_path"] = self.binding_source
         if role in relationship.get("set_bindings", {}):
@@ -199,6 +209,7 @@ def locations(
         for rule in rules
         if not rule.source.containment and rule.source.complex_types
     }
+    paths = BindingPaths(model) if cast_members else None
     for owner_type, owner in tables.items():
         for path, node in owner.complex_nodes.items():
             member_names = set(node.members)
@@ -214,17 +225,36 @@ def locations(
                     member = path + "/" + name
                     binding_source = member_source(sources.get(owner.name), member)
                     guard = node.presence_column
+                    subtype = None
+                    inherited_fields = set()
                     if base not in inherited:
                         if (
                             not binding_source
                             or (binding_source[1], declaration) not in cast_members
-                            or edm_children(nav, "ReferentialConstraint")
                         ):
                             continue
+                        subtype = base
                         # Keep distinct navigation declarations on sibling subtypes separate.
                         name = base + "/" + name
                         member = path + "/" + name
                         guard = subtype_presence(model, owner, path, base)
+                    fields = navigation_fields(path + "/" + nav.attrib["Name"], nav)
+                    if subtype and fields:
+                        assert paths is not None
+                        additional = paths.subtype_constraint_properties(
+                            node.type_name, subtype, nav, declaration
+                        )
+                        qualified_fields = []
+                        for child, referenced in fields:
+                            relative = child.removeprefix(path + "/")
+                            first = relative.split("/", 1)[0]
+                            if first in additional:
+                                declaring, _ = additional[first]
+                                child = f"{path}/{declaring}/{relative}"
+                            else:
+                                inherited_fields.add(child)
+                            qualified_fields.append((child, referenced))
+                        fields = qualified_fields
                     if "Type" not in nav.attrib:
                         raise ValueError(
                             f"{base}.{name}: complex navigation requires an entity type"
@@ -246,7 +276,6 @@ def locations(
                             owner_type, "0..1" if declaration in model.containment_targets else "*"
                         )
                         end = End(target, multiplicity(nav))
-                        fields = navigation_fields(member, nav)
                         if fields and end.multiplicity == "*":
                             raise ValueError(
                                 f"{declaration}: collection navigation cannot declare field constraints"
@@ -264,4 +293,6 @@ def locations(
                         binding_source,
                         relation,
                         source_name,
+                        subtype,
+                        frozenset(inherited_fields),
                     )

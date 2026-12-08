@@ -77,7 +77,9 @@ SQLite also checks casts through stored complex properties and nonrecursive comp
 
 When a binding traverses a structural property declared on a complex subtype, the compiler stores that property at a path qualified by its declaring type. The enclosing value's `subtype_properties` entries in `mapping.json` identify these paths. SQLite checks that inline values and collection rows exist only on the applicable subtype. The same binding can narrow the target set further for descendants of that subtype.
 
-The coverage report identifies bindings still left to the loader. These include subtype-only navigations with explicit referential constraints, paths combining complex values and containment, recursive path repetitions, contained destinations, and inherited resource views sharing an origin.
+For a bound navigation declared on a complex subtype, SQLite checks the declared referential fields against the same target row selected by the binding. The navigation can reuse inherited fields and use fields declared on the subtype, including fields nested inside a subtype property. The check applies only when the navigation exists on the value's runtime type. Use `sql_columns` to write the relationship. Where the foreign key uses a generated column to make the check conditional, `foreign_key_columns` lists the physical foreign-key columns. [CSDL referential constraints](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_ReferentialConstraint)
+
+The coverage report identifies bindings still left to the loader. These include paths combining complex values and containment, recursive path repetitions, contained destinations, and inherited resource views sharing an origin.
 
 ## SQLite representation
 

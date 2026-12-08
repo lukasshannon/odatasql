@@ -59,6 +59,27 @@ class BindingPaths:
                 return owner, member
         raise ValueError(f"{context}: unknown navigation property or path member {typ}.{segment}")
 
+    def subtype_constraint_properties(
+        self, declared: str, owner: str, nav: Element, context: str
+    ) -> dict[str, tuple[str, Element]]:
+        """Find constraint fields that need additional storage on a derived complex value."""
+        inherited = set(self.model.lineage(declared, "ComplexType"))
+        result = {}
+        for ref in edm_children(nav, "ReferentialConstraint"):
+            field = ref.get("Property", "").split("/", 1)[0]
+            if not field.strip():
+                raise ValueError(
+                    f"{context}: ReferentialConstraint requires a nonempty Property path"
+                )
+            base, prop = self.member(owner, "ComplexType", field, context)
+            if not prop.tag.endswith("}Property"):
+                raise ValueError(
+                    f"{context}: referential constraint requires a structural property"
+                )
+            if base not in inherited:
+                result[field] = base, prop
+        return result
+
     def cast(self, typ: str, kind: str, segment: str, context: str) -> str:
         """Resolve a path segment to the same type or a derived type of the required kind."""
         name = self.model.resolve(segment)
@@ -216,6 +237,15 @@ class BindingPaths:
                 navigation = None
                 continue
 
+            if declared_complex is not None and kind == "ComplexType" and not containment_target:
+                if owner not in self.model.lineage(declared_complex, "ComplexType"):
+                    additional = self.subtype_constraint_properties(
+                        declared_complex, owner, member, context
+                    )
+                    parent_path = "/".join(storage_segments[:-1])
+                    subtype_properties.extend(
+                        (parent_path, base, prop) for base, prop in additional.values()
+                    )
             kind = "EntityType"
             navigation = f"{owner}.{segment}"
             contains = navigation in self.model.containment_targets
