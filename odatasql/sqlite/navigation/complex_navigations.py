@@ -9,11 +9,14 @@ from typing import TYPE_CHECKING
 
 from odatasql.schema.namespaces import edm_children
 from odatasql.sqlite.model import End, Model, Relation, multiplicity, navigation_fields
+from odatasql.sqlite.storage.columns import literal, q
 from odatasql.sqlite.storage.identifiers import SqlNames
 from odatasql.sqlite.storage.resources import SET_COLUMN
+from odatasql.sqlite.storage.structured import runtime_type_column
 
 if TYPE_CHECKING:
     from odatasql.sqlite.compiler import Table
+    from odatasql.sqlite.navigation.bindings import ResolvedBinding
 
 
 @dataclass(frozen=True)
@@ -165,12 +168,24 @@ def named_set_pairs(
                     yield label, role, origin, target
 
 
+def derived_presence(model: Model, owner: Table, path: str, typ: str) -> str:
+    """Compute presence for navigations that only exist on a derived complex value."""
+    marker = runtime_type_column(model, owner, path)
+    name = f"{path}/{typ}/@present"
+    if name not in owner.comparison_columns:
+        types = sorted(model.with_subtypes((typ,)))
+        expression = f"COALESCE({q(marker)} IN ({', '.join(map(literal, types))}), 0)"
+        owner.comparison_columns[name] = f"{q(name)} INTEGER AS ({expression}) VIRTUAL"
+    return name
+
+
 def locations(
     model: Model,
     tables: dict[str, Table],
     layouts: list[dict],
     relation_names: SqlNames,
     partners: dict[str, Relation],
+    rules: list[ResolvedBinding],
 ) -> Iterator[ComplexNavigation]:
     """Instantiate inherited declarations for each flattened object or complex item row."""
     by_name = {table.name: table for table in tables.values()}
@@ -191,23 +206,46 @@ def locations(
             scopes[layout["collection_table"]] = layout["owner_columns"][
                 key_names.index(scopes[parent.name])
             ]
+    cast_members = {
+        (rule.source.member_path, rule.source.navigation)
+        for rule in rules
+        if not rule.source.containment and rule.source.complex_types
+    }
     for owner_type, owner in tables.items():
         for path, node in owner.complex_nodes.items():
             member_names = set(node.members)
-            for base in model.lineage(node.type_name, "ComplexType"):
+            inherited = tuple(model.lineage(node.type_name, "ComplexType"))
+            derived = (
+                model.with_subtypes((node.type_name,)).difference(inherited) if cast_members else ()
+            )
+            types = (*inherited, *sorted(derived))
+            for base in types:
                 for nav in edm_children(model.elements[base], "NavigationProperty"):
                     name = nav.attrib["Name"]
+                    declaration = base + "." + name
+                    member = path + "/" + name
+                    binding_source = member_source(sources.get(owner.name), member)
+                    guard = node.presence_column
+                    if base not in inherited:
+                        if (
+                            not binding_source
+                            or (binding_source[1], declaration) not in cast_members
+                            or edm_children(nav, "ReferentialConstraint")
+                        ):
+                            continue
+                        # Keep distinct navigation declarations on sibling subtypes separate.
+                        name = base + "/" + name
+                        member = path + "/" + name
+                        guard = derived_presence(model, owner, path, base)
                     if "Type" not in nav.attrib:
                         raise ValueError(
                             f"{base}.{name}: complex navigation requires an entity type"
                         )
-                    declaration = base + "." + name
                     target = model.navigation_target(nav)
                     if target not in model.entities:
                         raise ValueError(
                             f"{declaration}: unknown navigation target entity type {target}"
                         )
-                    member = path + "/" + name
                     if name in member_names:
                         raise ValueError(f"Duplicate member: {owner.name}.{member}")
                     member_names.add(name)
@@ -232,10 +270,10 @@ def locations(
                         declaration,
                         owner,
                         member,
-                        node.presence_column,
+                        guard,
                         scopes.get(owner.name),
                         target,
-                        member_source(sources.get(owner.name), member),
+                        binding_source,
                         relation,
                         source_name,
                     )

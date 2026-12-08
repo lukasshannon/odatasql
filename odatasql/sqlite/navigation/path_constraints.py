@@ -1,4 +1,4 @@
-"""Enforce navigation binding casts and named origins through entity containment."""
+"""Enforce navigation binding casts and named origins in SQLite."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ from xml.etree.ElementTree import Element
 
 from odatasql.sqlite.storage.columns import literal, names, q
 from odatasql.sqlite.storage.resources import SET_COLUMN
+from odatasql.sqlite.storage.structured import runtime_type_column
 
 if TYPE_CHECKING:
     from odatasql.sqlite.compiler import Table
     from odatasql.sqlite.model import Model
     from odatasql.sqlite.navigation.bindings import ResolvedBinding
+    from odatasql.sqlite.navigation.complex_navigations import ComplexNavigation
     from odatasql.sqlite.storage.identifiers import SqlNames
 
 
@@ -115,13 +117,86 @@ class Conditions:
             f"AND {alias}.{q('@owned')} AND {parent}))"
         )
 
+    def complex_source(
+        self,
+        source: Identity,
+        rule: ResolvedBinding,
+        owners: dict[str, dict],
+        physical_tables: dict[str, Table],
+        source_path: str,
+        model: Model,
+    ) -> str:
+        """Check each cast on the actual complex occurrence, including collection items."""
+        root = source
+        chain = []
+        # Work from the entity outward to recover each collection's absolute CSDL path.
+        while layout := owners.get(root.table.name):
+            if "recursion" in layout:
+                raise UnrepresentedPath
+            chain.append((root, layout["property"]))
+            parent = physical_tables[layout["owner_table"]]
+            by_column = {parent.column_names[key]: key for key in parent.key}
+            parent_keys = {
+                by_column[destination]: root.keys[key]
+                for key, destination in layout["owner_reference"]
+                if destination in by_column
+            }
+            if parent_keys.keys() != parent.key.keys():
+                raise UnrepresentedPath
+            root = Identity(parent, parent_keys)
+        locations = [("", root)]
+        prefix = ""
+        for identity, local_path in reversed(chain):
+            relative = local_path.removeprefix("value/") if prefix else local_path
+            prefix = f"{prefix}/{relative}" if prefix else relative
+            locations.append((prefix, identity))
+        if prefix and not source_path.startswith(prefix + "/"):
+            raise UnrepresentedPath
+        if root.table.name not in self.type_by_table:
+            raise UnrepresentedPath
+        predicates = [self.source(root, rule, {}, 0)]
+        for path, typ in rule.source.complex_types:
+            prefix, identity = next(
+                (prefix, identity)
+                for prefix, identity in reversed(locations)
+                if not prefix or path == prefix or path.startswith(prefix + "/")
+            )
+            local = "value" + path.removeprefix(prefix) if prefix else path
+            node = identity.table.complex_nodes.get(local)
+            if node is None:
+                raise UnrepresentedPath
+            if typ in model.lineage(node.type_name, "ComplexType"):
+                continue
+            if node.type_name not in model.lineage(typ, "ComplexType"):
+                return "0"
+            column = runtime_type_column(model, identity.table, local)
+            types = sorted(model.with_subtypes((typ,)))
+            keys = " AND ".join(
+                f"value.{q(identity.table.column_names[key])} = {expr}"
+                for key, expr in identity.keys.items()
+            )
+            predicates.append(
+                f"EXISTS (SELECT 1 FROM {q(identity.table.name)} AS value WHERE {keys} "
+                f"AND value.{q(column)} IN ({', '.join(map(literal, types))}))"
+            )
+            self.watched.add(identity.table.name)
+        return " AND ".join(f"({predicate})" for predicate in predicates)
+
 
 def narrower(
     left: ResolvedBinding, right: ResolvedBinding, ancestry: dict[str, tuple[str, ...]]
 ) -> bool:
     """Order matching casts by type refinement at each source and target segment."""
-    left_types = (*left.source.source_types, left.source.entity_type)
-    right_types = (*right.source.source_types, right.source.entity_type)
+    left_types = (
+        *left.source.source_types,
+        *(typ for _, typ in left.source.complex_types),
+        left.source.entity_type,
+    )
+    right_types = (
+        *right.source.source_types,
+        *(typ for _, typ in right.source.complex_types),
+        right.source.entity_type,
+    )
     return left_types != right_types and all(
         ancestor in ancestry[typ] for typ, ancestor in zip(left_types, right_types, strict=True)
     )
@@ -200,27 +275,53 @@ def enforce_path_bindings(
     resources: dict,
     identifiers: SqlNames,
     support_tables: list[Table],
+    complex_locations: dict[str, ComplexNavigation],
+    collections: list[dict],
 ) -> tuple[list[Table], list[str], list[dict]]:
-    """Apply the most specific representable entity path for each named source resource."""
+    """Apply the most specific representable path for each named source resource."""
     ancestry = {entity: tuple(model.lineage(entity)) for entity in model.entities}
+    cast_types = {typ for rule in rules for _, typ in rule.source.complex_types}
+    all_ancestry = ancestry | {typ: tuple(model.lineage(typ, "ComplexType")) for typ in cast_types}
+    owners = {layout["collection_table"]: layout for layout in collections}
+    entity_tables = {typ: tables[typ] for typ in model.entities}
     by_name = {table.name: table for table in [*tables.values(), *bridges, *support_tables]}
     relation_by_nav = {path: rel for rel in relationships for path in rel["navigation_sources"]}
     views: dict[str, set[str]] = defaultdict(set)
     for container in resources.values():
         for resource in container["resources"].values():
             views[resource["origin"]].add(resource["declaration"])
+    complex_navigations: dict[str, list[ComplexNavigation]] = defaultdict(list)
+    for location in complex_locations.values():
+        if location.binding_source:
+            complex_navigations[location.declaration].append(location)
     groups: dict[tuple[str, str, tuple[str, ...]], dict[str, ResolvedBinding]] = defaultdict(dict)
     for rule in rules:
-        if rule.source.entity_path and rule.source.navigation in relation_by_nav:
-            key = (rule.resource["declaration"], rule.source.navigation, rule.source.containment)
-            groups[key][rule.source.path] = rule
+        endpoint = rule.source
+        if endpoint.entity_path and endpoint.navigation in relation_by_nav:
+            key = (rule.resource["declaration"], endpoint.navigation, endpoint.containment)
+            groups[key][endpoint.path] = rule
+        elif not endpoint.containment:
+            for location in complex_navigations[endpoint.navigation]:
+                assert location.binding_source is not None
+                typ, source_path = location.binding_source
+                if source_path == endpoint.member_path and (
+                    typ in ancestry[endpoint.source_types[0]]
+                    or endpoint.source_types[0] in ancestry[typ]
+                ):
+                    key = (rule.resource["declaration"], location.source_name, ())
+                    groups[key][endpoint.path] = rule
 
     checks: dict[str, list[str]] = defaultdict(list)
     dependencies: dict[str, set[str]] = defaultdict(set)
     edges = {}
     report = []
     for (_, navigation, _), group in sorted(groups.items()):
-        if not any("/" in path for path in group):
+        relation = relation_by_nav[navigation]
+        complex_location = complex_locations.get(relation["id"])
+        if complex_location is not None and complex_location.source_name != navigation:
+            complex_location = None
+        complex_source = complex_location is not None
+        if not any(("." if complex_source else "/") in path for path in group):
             continue
         candidates = [group[path] for path in sorted(group)]
         root = candidates[0].resource
@@ -231,12 +332,15 @@ def enforce_path_bindings(
             for rule in candidates
         ):
             continue
-        relation = relation_by_nav[navigation]
         name = relation["id"]
         role = relation["navigation_sources"][navigation]
         if role not in ("principal", "dependent"):
             continue
-        if relation["principal"] not in tables or relation["dependent"] not in tables:
+        endpoint_tables = tables if complex_source else entity_tables
+        if (
+            relation["principal"] not in endpoint_tables
+            or relation["dependent"] not in endpoint_tables
+        ):
             continue
         principal, dependent = tables[relation["principal"]], tables[relation["dependent"]]
         if "link_table" in relation:
@@ -259,13 +363,23 @@ def enforce_path_bindings(
             )
         source = endpoints[role]
         target = endpoints["principal" if role == "dependent" else "dependent"]
-        sql = Conditions(tables, ancestry)
+        sql = Conditions(entity_tables, ancestry)
         match, allowed = [], []
         try:
             for rule in candidates:
                 destination = rule.destination
                 assert destination is not None
-                owner = sql.source(source, rule, registries, len(rule.source.containment))
+                if complex_location is not None and complex_location.binding_source:
+                    owner = sql.complex_source(
+                        source,
+                        rule,
+                        owners,
+                        by_name,
+                        complex_location.binding_source[1],
+                        model,
+                    )
+                else:
+                    owner = sql.source(source, rule, registries, len(rule.source.containment))
                 cast = sql.membership(target, rule.source.entity_type, "path_target")
                 match.append(f"({owner} AND {cast})")
                 origin = sql.resource(target, destination, "target_binding")
@@ -277,7 +391,7 @@ def enforce_path_bindings(
             more_specific = [
                 cond
                 for other, cond in zip(candidates, match, strict=True)
-                if narrower(other, rule, ancestry)
+                if narrower(other, rule, all_ancestry)
             ]
             precedence = "" if not more_specific else f" AND NOT ({' OR '.join(more_specific)})"
             checks[name].append(

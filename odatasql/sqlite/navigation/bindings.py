@@ -23,6 +23,12 @@ class Endpoint:
     containment: tuple[str, ...]
     source_types: tuple[str, ...]
     entity_path: bool
+    complex_types: tuple[tuple[str, str], ...]
+
+    @property
+    def member_path(self) -> str:
+        """Return the path shared by bindings that differ only by casts."""
+        return "/".join(segment for segment in self.path.split("/") if "." not in segment)
 
 
 @dataclass(frozen=True)
@@ -163,6 +169,8 @@ class BindingPaths:
         owners = [start]
         containment = []
         entity_path = True
+        complex_types: dict[str, str] = {}
+        member_path: list[str] = []
         if not containment_target and "." in segments[0]:
             prefix = self.implicit_containment(start, self.model.resolve(segments[0]), context)
             segments = (*prefix, *segments)
@@ -173,12 +181,15 @@ class BindingPaths:
                 if last and navigation and (containment_target or version == "4.0"):
                     raise ValueError(f"{context}: trailing type cast is not allowed here")
                 canonical.append(typ)
-                if navigation is None:
+                if kind == "ComplexType":
+                    complex_types["/".join(member_path)] = typ
+                elif navigation is None:
                     owners[-1] = typ
                 continue
 
             owner, member = self.member(typ, kind, segment, context)
             canonical.append(segment)
+            member_path.append(segment)
             raw = member.attrib["Type"]
             typ = self.model.resolve(raw.removeprefix("Collection(").removesuffix(")"))
             if containment_target and not last and raw.startswith("Collection("):
@@ -193,6 +204,7 @@ class BindingPaths:
                         f"{context}: unknown navigation property at structural member {owner}.{segment}"
                     )
                 kind = "ComplexType"
+                complex_types["/".join(member_path)] = typ
                 navigation = None
                 continue
 
@@ -217,7 +229,13 @@ class BindingPaths:
             required = "containment" if containment_target else "non-containment"
             raise ValueError(f"{context}: binding path must end in a {required} navigation")
         return Endpoint(
-            typ, navigation, "/".join(canonical), tuple(containment), tuple(owners), entity_path
+            typ,
+            navigation,
+            "/".join(canonical),
+            tuple(containment),
+            tuple(owners),
+            entity_path,
+            tuple(complex_types.items()),
         )
 
 

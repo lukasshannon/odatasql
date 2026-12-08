@@ -11,7 +11,7 @@ from xml.etree.ElementTree import Element
 from odatasql.edm import KEY_PRIMITIVES, Point
 from odatasql.schema.namespaces import MODERN, edm_children
 from odatasql.sqlite.storage.collection_order import CollectionTags, map_collection_order
-from odatasql.sqlite.storage.columns import property_type, q, reference_property
+from odatasql.sqlite.storage.columns import literal, property_type, q, reference_property
 from odatasql.sqlite.storage.recursive_collections import add_node_identity, constrain_nodes
 
 if TYPE_CHECKING:
@@ -30,6 +30,9 @@ class StructuredValue(TypedDict):
     srid: NotRequired[str]
     presence_column: NotRequired[str]
     parent_presence_column: NotRequired[str]
+    type_column: NotRequired[str]
+    type_values: NotRequired[list[str]]
+    default_type: NotRequired[str | None]
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,39 @@ class ComplexNode:
     type_name: str
     presence_column: str | None
     members: tuple[str, ...]
+
+
+def runtime_type_column(model: Model, table: Table, path: str) -> str:
+    """Add a discriminator for a complex occurrence that is used in a binding cast."""
+    value = next(value for value in table.structured_values if value["property"] == path)
+    if "type_column" in value:
+        return value["type_column"]
+    node = table.complex_nodes[path]
+    key = path + "/@type"
+    column = table.relationship_column_names.claim(key)
+    abstract = model.elements[node.type_name].get("Abstract") in ("true", "1")
+    values = sorted(
+        typ
+        for typ in model.with_subtypes((node.type_name,))
+        if model.elements[typ].tag.endswith("}ComplexType")
+        and model.elements[typ].get("Abstract") not in ("true", "1")
+    )
+    table.props[key] = Element("Property", Name=key, Type="Edm.String")
+    table.column_names[key] = column
+    field = q(column)
+    allowed = f"{field} IN ({', '.join(map(literal, values))})"
+    present = q(node.presence_column) if node.presence_column else "1"
+    if abstract:
+        check = (
+            f"CASE WHEN {present} THEN {field} IS NOT NULL AND {allowed} ELSE {field} IS NULL END"
+        )
+    else:
+        check = f"{field} IS NULL OR ({present} AND {allowed})"
+    table.constraints.append(f"CHECK ({check})")
+    value["type_column"] = column
+    value["type_values"] = values
+    value["default_type"] = None if abstract else node.type_name
+    return column
 
 
 def members_of(model: Model, qualified: str) -> Iterator[Element]:

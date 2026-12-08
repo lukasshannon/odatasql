@@ -7,8 +7,15 @@ import pytest
 
 from odatasql.sqlite.compiler import compile_model
 from odatasql.sqlite.model import Model
+from odatasql.sqlite.render.html_view import schema_html
 from odatasql.sqlite.render.property_mapping import PropertyMappings
 from odatasql.sqlite.storage.columns import q
+
+
+def insert(db: sqlite3.Connection, table: str, row: dict) -> None:
+    fields = ", ".join(map(q, row))
+    parameters = ", ".join("?" for _ in row)
+    db.execute(f"INSERT INTO {q(table)} ({fields}) VALUES ({parameters})", tuple(row.values()))
 
 
 def catalog(
@@ -16,11 +23,12 @@ def catalog(
     *,
     properties: str = '<Property Name="Links" Type="S.Links"/>',
     container: str = "",
+    reference_facets: str = "",
 ) -> Model:
     return Model(
         f"""<edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
         <edmx:DataServices><Schema Namespace="Catalog" Alias="S" xmlns="http://docs.oasis-open.org/odata/ns/edm">
-        <ComplexType Name="References"><Property Name="Code" Type="Edm.String"/>{navigation}</ComplexType>
+        <ComplexType Name="References"{reference_facets}><Property Name="Code" Type="Edm.String"/>{navigation}</ComplexType>
         <ComplexType Name="Links" BaseType="S.References"/>
         <EntityType Name="Item"><Key><PropertyRef Name="Id"/></Key>
         <Property Name="Id" Type="Edm.Int32" Nullable="false"/>{properties}</EntityType>
@@ -175,18 +183,249 @@ def test_item_navigation_enforces_a_named_target_per_source_set(many: bool) -> N
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_specialized_complex_binding_keeps_the_unconditional_check_open() -> None:
+def test_terminal_cast_refines_a_navigation_through_a_complex_value() -> None:
     container = """<EntityContainer Name="Service"><EntitySet Name="Items" EntityType="S.Item">
       <NavigationPropertyBinding Path="Links/Label" Target="Default"/>
       <NavigationPropertyBinding Path="Links/Label/S.SpecialLabel" Target="Special"/>
       </EntitySet><EntitySet Name="Default" EntityType="S.Label"/>
       <EntitySet Name="Special" EntityType="S.SpecialLabel"/></EntityContainer>"""
     model = catalog('<NavigationProperty Name="Label" Type="S.Label"/>', container=container)
-    _, report = compile_model(model, model.relationships())
+    sql, report = compile_model(model, model.relationships())
     (loc,) = report["complex_navigations"]["Catalog.References.Label"]["locations"]
     assert "set_bindings" not in loc
     paths = report["entity_containers"]["Catalog.Service"]["resources"]["Items"]["path_bindings"]
     assert set(paths) == {"Links/Label", "Links/Label/Catalog.SpecialLabel"}
+
+    scope = report["entities"]["Catalog.Label"]["set_column"]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            for name in ("Default", "Special"):
+                key = {scope: "Catalog.Service/" + name, "Name": "SameKey", "Region": 3}
+                insert(db, "Label", key)
+                insert(db, "SpecialLabel", key)
+            target = {child: key[parent] for child, parent in loc["sql_columns"]}
+            insert(db, "Item", {"Id": 1, "Links__present": 1, **target})
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            wrong_scope = next(child for child, parent in loc["sql_columns"] if parent == scope)
+            db.execute(f"UPDATE Item SET {q(wrong_scope)} = 'Catalog.Service/Default'")
+
+
+@pytest.mark.parametrize("complex_collection", [False, True])
+@pytest.mark.parametrize("navigation_collection", [False, True])
+def test_complex_source_cast_selects_the_most_specific_set(
+    complex_collection: bool, navigation_collection: bool
+) -> None:
+    container = """<EntityContainer Name="Service"><EntitySet Name="Items" EntityType="S.Item">
+      <NavigationPropertyBinding Path="Links/Label" Target="Default"/>
+      <NavigationPropertyBinding Path="Links/S.Links/Label" Target="Special"/>
+      <NavigationPropertyBinding Path="Links/S.PriorityLinks/Label" Target="Priority"/>
+      </EntitySet><EntitySet Name="Default" EntityType="S.Label"/>
+      <EntitySet Name="Special" EntityType="S.Label"/>
+      <EntitySet Name="Priority" EntityType="S.Label"/></EntityContainer>"""
+    complex_type = "Collection(S.References)" if complex_collection else "S.References"
+    target_type = "Collection(S.Label)" if navigation_collection else "S.Label"
+    model = catalog(
+        f'<NavigationProperty Name="Label" Type="{target_type}"/>',
+        properties=f'<Property Name="Links" Type="{complex_type}"/>',
+        container='<ComplexType Name="PriorityLinks" BaseType="S.Links"/>' + container,
+    )
+    sql, report = compile_model(model, model.relationships())
+    (value,) = report["structured_properties"]
+    marker = value["type_column"]
+    assert value["default_type"] == "Catalog.References"
+    assert set(value["type_values"]) == {
+        "Catalog.References",
+        "Catalog.Links",
+        "Catalog.PriorityLinks",
+    }
+    (location,) = report["complex_navigations"]["Catalog.References.Label"]["locations"]
+    enforced = {
+        feature["target"]: feature["status"]
+        for feature in report["coverage"]["features"]
+        if feature["kind"] == "binding"
+    }
+    assert enforced == {
+        "Catalog.Service/Items/" + path: "sqlite_enforced"
+        for path in ("Links/Label", "Links/S.Links/Label", "Links/S.PriorityLinks/Label")
+    }
+
+    label = report["entities"]["Catalog.Label"]
+    scope = label["set_column"]
+
+    def write_reference(
+        db: sqlite3.Connection, item: int, runtime_type: str | None, set_name: str
+    ) -> None:
+        owner: dict[str, int | str | None] = {"Id": item}
+        complex_row: dict[str, int | str | None] = {marker: runtime_type}
+        if presence := value.get("presence_column"):
+            complex_row[presence] = 1
+        if complex_collection:
+            insert(db, "Item", owner)
+            (collection,) = report["collections"]
+            owner = {child: owner[parent] for child, parent in collection["owner_reference"]}
+            owner[collection["position"]] = 0
+        owner.update(complex_row)
+        target = {scope: "Catalog.Service/" + set_name, "Name": "SameKey", "Region": 3}
+        if navigation_collection:
+            insert(db, location["owner_table"], owner)
+            row = {edge: owner[key] for edge, key in location["owner_columns"]}
+            row.update({edge: target[key] for edge, key in location["target_columns"]})
+            insert(db, location["link_table"], row)
+        else:
+            owner.update({col: target[key] for col, key in location["sql_columns"]})
+            insert(db, location["owner_table"], owner)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        if not complex_collection and not navigation_collection:
+            db.row_factory = sqlite3.Row
+            html = schema_html(db, model, report)
+            db.row_factory = None
+            assert "Store the qualified runtime type" in html
+            assert "Links/S.PriorityLinks/Label" in html
+        with db:
+            for target in ("Default", "Special", "Priority"):
+                insert(
+                    db,
+                    label["table"],
+                    {scope: "Catalog.Service/" + target, "Name": "SameKey", "Region": 3},
+                )
+            write_reference(db, 1, None, "Default")
+            write_reference(db, 2, "Catalog.Links", "Special")
+            write_reference(db, 3, "Catalog.PriorityLinks", "Priority")
+        for item, typ, target in (
+            (4, None, "Special"),
+            (5, "Catalog.Links", "Default"),
+            (6, "Catalog.PriorityLinks", "Special"),
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+                write_reference(db, item, typ, target)
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"), db:
+            write_reference(db, 7, "Catalog.Missing", "Default")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            owner_id = report["collections"][0]["owner_columns"][0] if complex_collection else "Id"
+            db.execute(
+                f"UPDATE {q(location['owner_table'])} SET {q(marker)} = ? WHERE {q(owner_id)} = 3",
+                ("Catalog.Links",),
+            )
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("abstract", [False, True])
+@pytest.mark.parametrize("nested_collection", [False, True])
+def test_cast_reaches_a_navigation_declared_on_a_complex_subtype(
+    nested_collection: bool, abstract: bool
+) -> None:
+    middle = "Collection(S.Envelope)" if nested_collection else "S.Envelope"
+    model = catalog(
+        "",
+        reference_facets=' Abstract="true"' if abstract else "",
+        properties=f'<Property Name="Details" Type="{middle}" Nullable="false"/>',
+        container="""
+        <ComplexType Name="Envelope">
+          <Property Name="Inner" Type="S.References" Nullable="false"/>
+        </ComplexType>
+        <ComplexType Name="Unlinked" BaseType="S.References"/>
+        <ComplexType Name="Linked" BaseType="S.References">
+          <NavigationProperty Name="Label" Type="S.Label" Nullable="false"/>
+        </ComplexType>
+        <EntityContainer Name="Service">
+          <EntitySet Name="Items" EntityType="S.Item">
+            <NavigationPropertyBinding Path="Details/Inner/S.Linked/Label" Target="Preferred"/>
+          </EntitySet>
+          <EntitySet Name="Preferred" EntityType="S.Label"/>
+          <EntitySet Name="Other" EntityType="S.Label"/>
+        </EntityContainer>""",
+    )
+    sql, report = compile_model(model, model.relationships())
+    (rule,) = report["path_binding_enforcement"]
+    assert rule["declared_path"] == "Details/Inner/S.Linked/Label"
+    (loc,) = report["complex_navigations"]["Catalog.Linked.Label"]["locations"]
+    (value,) = [value for value in report["structured_properties"] if "type_column" in value]
+    label = report["entities"]["Catalog.Label"]
+
+    def write(db: sqlite3.Connection, item: int, runtime_type: str | None, target: dict) -> None:
+        owner: dict[str, int | str | None] = {"Id": item}
+        if nested_collection:
+            insert(db, "Item", owner)
+            (collection,) = report["collections"]
+            owner = {child: owner[parent] for child, parent in collection["owner_reference"]}
+            owner[collection["position"]] = 0
+        owner[value["type_column"]] = runtime_type
+        owner.update(
+            {child: target[parent] for child, parent in loc["sql_columns"] if parent in target}
+        )
+        insert(db, loc["owner_table"], owner)
+
+    preferred = {label["set_column"]: "Catalog.Service/Preferred", "Name": "SameKey", "Region": 3}
+    other = {**preferred, label["set_column"]: "Catalog.Service/Other"}
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            insert(db, label["table"], preferred)
+            insert(db, label["table"], other)
+            write(db, 1, "Catalog.Linked", preferred)
+            write(db, 2, "Catalog.Unlinked" if abstract else None, {})
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            write(db, 3, "Catalog.Linked", other)
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"), db:
+            write(db, 4, None, preferred)
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"), db:
+            write(db, 5, "Catalog.Linked", {})
+        if abstract:
+            assert value["default_type"] is None
+            for typ in (None, "Catalog.References"):
+                with pytest.raises(sqlite3.IntegrityError, match="CHECK"), db:
+                    write(db, 6, typ, {})
+
+
+def test_cast_on_collection_owner_is_rechecked_after_owner_type_change() -> None:
+    model = catalog(
+        '<NavigationProperty Name="Label" Type="S.Label"/>',
+        properties='<Property Name="Outer" Type="S.Envelope" Nullable="false"/>',
+        container="""
+        <ComplexType Name="Envelope">
+          <Property Name="Entries" Type="Collection(S.References)"/>
+        </ComplexType>
+        <ComplexType Name="SpecialEnvelope" BaseType="S.Envelope"/>
+        <EntityContainer Name="Service">
+          <EntitySet Name="Items" EntityType="S.Item">
+            <NavigationPropertyBinding Path="Outer/Entries/Label" Target="Default"/>
+            <NavigationPropertyBinding Path="Outer/S.SpecialEnvelope/Entries/Label" Target="Special"/>
+          </EntitySet>
+          <EntitySet Name="Default" EntityType="S.Label"/>
+          <EntitySet Name="Special" EntityType="S.Label"/>
+        </EntityContainer>""",
+    )
+    sql, report = compile_model(model, model.relationships())
+    (outer,) = [value for value in report["structured_properties"] if "type_column" in value]
+    (items,) = report["collections"]
+    (loc,) = report["complex_navigations"]["Catalog.References.Label"]["locations"]
+    scope = report["entities"]["Catalog.Label"]["set_column"]
+    default = {scope: "Catalog.Service/Default", "Name": "SameKey", "Region": 3}
+    special = {**default, scope: "Catalog.Service/Special"}
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            insert(db, "Label", default)
+            insert(db, "Label", special)
+            insert(db, "Item", {"Id": 1, outer["type_column"]: "Catalog.SpecialEnvelope"})
+            entry = {column: 1 for column in items["owner_columns"]}
+            entry[items["position"]] = 0
+            if "presence_column" in loc and loc["presence_column"]:
+                entry[loc["presence_column"]] = 1
+            entry.update({child: special[parent] for child, parent in loc["sql_columns"]})
+            insert(db, loc["owner_table"], entry)
+        demote = f"UPDATE Item SET {q(outer['type_column'])} = NULL WHERE Id = 1"
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            db.execute(demote)
+        child_scope = next(child for child, parent in loc["sql_columns"] if parent == scope)
+        with db:
+            db.execute(demote)
+            db.execute(
+                f"UPDATE {q(loc['owner_table'])} SET {q(child_scope)} = ?", (default[scope],)
+            )
 
 
 def test_ordinary_and_containment_navigations_share_a_target_type() -> None:

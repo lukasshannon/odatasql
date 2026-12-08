@@ -1058,7 +1058,12 @@ def compile_model(
             relationship_tables["@collection/" + child.name] = child
         relation_names = SqlNames(rel.name for rel in relations)
         for navigation in complex_navigations.locations(
-            model, relationship_tables, structured, relation_names, paired_locations
+            model,
+            relationship_tables,
+            structured,
+            relation_names,
+            paired_locations,
+            resolved_bindings,
         ):
             locations[navigation.relation.name] = navigation
         unmatched = paired_locations.keys() - {
@@ -1129,13 +1134,15 @@ def compile_model(
     binding_guards, binding_ddl, enforced_paths = enforce_path_bindings(
         model,
         resolved_bindings,
-        relationships,
-        tables,
+        all_relationships,
+        relationship_tables,
         bridges,
         scope_mappings,
         containers,
         table_names,
         [*scope_tables, *singletons],
+        locations,
+        structured,
     )
     alternate_key_ddl, alternate_report = alternate_keys.install_alternate_keys(
         model, tables, alternate, table_names

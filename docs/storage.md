@@ -73,7 +73,9 @@ An extending container can redeclare an entity set with a derived type. Both dec
 
 The compiler validates navigation bindings on sets and singletons even when each type has only one set. The resource's `path_bindings` entry records the resolved path and endpoint types. For supported entity paths with casts or containment, `path_binding_enforcement` identifies the bindings SQLite checks at commit. The most specific applicable cast wins. These checks follow the stored containment owner keys and respond to changes in subtype membership. The compiler expands an abbreviated leading cast when exactly one containment path reaches its type, as with TripPin's Flight/Airline binding through `Trips/PlanItems`. [CSDL XML §13.4](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_NavigationPropertyBinding)
 
-The coverage report identifies bindings still left to the loader. These include complex-property casts, recursive path repetitions, contained destinations, and inherited resource views sharing an origin.
+SQLite also checks casts through stored complex properties and nonrecursive complex collections. For a source cast, `structured_properties` lists the `type_column` and the qualified values allowed in it. Write the value's runtime type there, using the type from the OData payload. NULL uses the property's declared type when that type is concrete. A present value of an abstract type requires a concrete subtype. Each collection item can have its own runtime type. A navigation declared on a complex subtype is available only while the value has that subtype or one of its descendants. Target casts use the referenced entity's stored subtype rows.
+
+The coverage report identifies bindings still left to the loader. These include casts through structural members declared only on a complex subtype, subtype-only navigations with explicit referential constraints, paths combining complex values and containment, recursive path repetitions, contained destinations, and inherited resource views sharing an origin.
 
 ## SQLite representation
 

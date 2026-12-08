@@ -127,10 +127,9 @@ class PropertyMappings:
         self.model = model
         self.report = report
         self.columns: dict[tuple[str, str], list[StorageTarget]] = defaultdict(list)
-        self.nested_values = {
+        self.structured_values = {
             (field["owner_table"], field["property"]): field
             for field in report.get("structured_properties", ())
-            if "parent_presence_column" in field
         }
         self.collections = {}
         self.recursive = {}
@@ -304,12 +303,20 @@ class PropertyMappings:
                 tables, path = (child,), "value"
                 break
         for table in tables:
-            if nested := self.nested_values.get((table, path)):
-                parent = nested["parent_presence_column"]
-                if marker := nested.get("presence_column"):
+            value = self.structured_values.get((table, path), {})
+            if parent := value.get("parent_presence_column"):
+                if marker := value.get("presence_column"):
                     guidance = f"Set {marker} to 1 only when {parent} is 1."
                 else:
                     guidance = f"This value is present whenever {parent} is 1."
+                note = " ".join(filter(None, (note, guidance)))
+            if marker := value.get("type_column"):
+                targets.append((table, marker))
+                guidance = f"Store the qualified runtime type in {marker}."
+                if default_type := value["default_type"]:
+                    guidance += f" NULL uses {default_type}."
+                else:
+                    guidance += " A present value requires a concrete type."
                 note = " ".join(filter(None, (note, guidance)))
         guidance_notes = dict.fromkeys(
             message for table in tables for message in self.column_notes.get((table, path), ())
