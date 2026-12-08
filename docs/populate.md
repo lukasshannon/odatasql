@@ -26,6 +26,31 @@ By default, population follows server-provided continuation links. Set `--page-s
 
 Use `--on-server-error retry-paged` to restart a set read with a page size of 100 when its first unpaged request returns HTTP 500. A failure on a later page follows the normal `--on-error` policy. Both attempts count toward the same request budget. The report's `paging_fallback_sets` lists every set where the fallback was attempted, including those that still failed. The same options apply to `fetch`.
 
+## Probe entity sets
+
+```sh
+odatasql populate build/capture --probe --include '^(Orders|Customers)$' \
+  --prompt-token --delay 1 --max-requests 10
+```
+
+A probe requests `$top=1` from each selected set and prints the HTTP report as JSON. With `--out FILE`, it also saves the report to a new JSON file. Probe mode skips schema compilation, database creation, and server continuation links. The report records HTTP statuses and request counts. HTTP 401 or budget exhaustion stops the probe and reports the checks that remain pending. The normal pacing and retry options apply.
+
+## Per-set query options
+
+Pass `--query-options FILE` to `populate` or `fetch` with a JSON file that uses the exact entity-set names in the metadata.
+
+```json
+{
+  "Orders": {
+    "$filter": "Status eq 'Open'",
+    "$select": "*",
+    "$orderby": "CreatedAt desc"
+  }
+}
+```
+
+The file can set `$filter`, `$select`, and `$orderby`. Keep every mapped structural property the loader needs in `$select`, or use `*`. The configured options apply to probe requests and to reads of each root set, including reads with an inferred relationship expansion. Server-provided continuation URLs are used as supplied. With offset paging, `$orderby` accepts property paths with optional `asc` or `desc`. The loader appends any missing key properties as tie-breakers. Query values and response bodies stay out of the probe report.
+
 ## Partial loads
 
 `--on-error abort` is the default. Use `--on-error skip` to roll back a failing entity set while retaining other sets. This also lets a failed inferred navigation expansion leave missing nullable foreign keys empty while loading the entity set without expansion. Rows that require unavailable inferred values can cause their set to be skipped. `--include REGEX` and `--exclude REGEX` match set names. Repeat either flag to match more patterns. Exclusion wins.

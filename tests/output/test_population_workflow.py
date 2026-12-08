@@ -15,7 +15,7 @@ from odatasql.capture.generic import capture_service
 from odatasql.cli import main
 from odatasql.diff import compare
 from odatasql.http import RequestBudgetExceeded, RequestFailure, RequestOptions
-from odatasql.populate import populate
+from odatasql.populate import populate, probe_sets
 from odatasql.sqlite.population_output import repair_references
 from odatasql.sqlite.recipe import compile_recipe
 
@@ -271,6 +271,224 @@ def test_failed_paged_fallback_is_reported_before_skipping_set(
     assert report["paging_fallback_sets"] == ["Parents"]
     assert report["skipped_sets"][0]["http_status"] == 500
     assert calls[2:] == ["/Parents", offset_route("Parents", 100, 0), "/Children"]
+
+
+@pytest.mark.parametrize(
+    ("status", "budget", "stopped"),
+    [(403, 4, None), (401, 4, "token_expired_or_refused"), (200, 1, "request_budget_exhausted")],
+)
+def test_probe_reports_status_and_pending_sets_without_writing_a_database(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    budget: int,
+    stopped: str | None,
+) -> None:
+    secret_filter = "Id gt 7"
+    query_file = tmp_path / "queries.json"
+    query_file.write_text(json.dumps({"Parents": {"$filter": secret_filter}}), encoding="utf-8")
+    routes = {
+        "/Parents?%24filter=Id+gt+7&%24top=1": [(status, {"message": TOKEN}, {})],
+        "/Children?%24top=1": [ok({"Id": 3, "ParentId": None}, link="?never-read")],
+    }
+    calls, waits = wire(METADATA, routes)
+    capture = snapshot(tmp_path)
+    report_path = tmp_path / "probe.json"
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    command = [
+        "populate",
+        str(capture),
+        "--probe",
+        "--out",
+        str(report_path),
+        "--token-stdin",
+        "--header",
+        f"X-Tenant:{TENANT}",
+        "--query-options",
+        str(query_file),
+        "--delay",
+        "2",
+        "--max-requests",
+        str(budget),
+    ]
+    if stopped:
+        with pytest.raises(SystemExit) as error:
+            main(command)
+        assert error.value.code == 1
+    else:
+        main(command)
+    report = json.loads(report_path.read_bytes())
+    assert json.loads(capsys.readouterr().out) == report
+    assert report["stop_reason"] == stopped
+    assert report["probes"][0]["http_status"] == status
+    assert (
+        report["probes"][1]["state"]
+        == {
+            None: "checked",
+            "token_expired_or_refused": "pending",
+            "request_budget_exhausted": "interrupted",
+        }[stopped]
+    )
+    assert report["request_count"] == (1 if stopped else 2)
+    assert calls[2:] == list(routes)[: report["request_count"]]
+    assert waits[2:] == [2] * report["request_count"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["capture", "probe.json", "queries.json"]
+    assert all(value not in json.dumps(report) for value in (secret_filter, TOKEN, TENANT))
+
+
+def test_probe_with_local_metadata_and_selection_prints_only_report(
+    wire: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls, _ = wire(METADATA, {"/Children?%24top=1": [(500, {}, {})]})
+    metadata = tmp_path / "model.xml"
+    metadata.write_text(METADATA, encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(
+        [
+            "populate",
+            "--probe",
+            "--metadata",
+            str(metadata),
+            "--service-url",
+            ROOT,
+            "--exclude",
+            "Parents",
+            "--token-stdin",
+            "--header",
+            f"X-Tenant:{TENANT}",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["skipped_sets"] == [{"name": "Parents", "reason": "excluded"}]
+    assert report["probes"][0]["http_status"] == 500
+    assert calls == ["/Children?%24top=1"]
+    assert list(tmp_path.iterdir()) == [metadata]
+
+
+def test_set_query_options_survive_offset_paging_and_server_continuations(
+    wire: Callable, tmp_path: Path
+) -> None:
+    secret = "ParentId gt 1"
+    routes = {
+        "/Parents": [ok({"Id": 3}, {"Id": 4})],
+        "/Children?%24filter=ParentId+gt+1&%24select=Id%2CParentId&%24orderby=ParentId+desc%2CId&%24top=1&%24skip=0": [
+            ok({"Id": 9, "ParentId": 4})
+        ],
+        "/Children?%24filter=ParentId+gt+1&%24select=Id%2CParentId&%24orderby=ParentId+desc%2CId&%24top=1&%24skip=1": [
+            ok({"Id": 8, "ParentId": 3}, link="?cursor=last")
+        ],
+        "/Children?cursor=last": [ok()],
+    }
+    calls, _ = wire(METADATA, routes)
+    db = tmp_path / "rows.sqlite"
+    assert (
+        populate(
+            snapshot(tmp_path),
+            db,
+            request_options=options(),
+            query_options={
+                "Children": {
+                    "$filter": secret,
+                    "$select": "Id,ParentId",
+                    "$orderby": "ParentId desc",
+                }
+            },
+            page_size_for=("Children=1",),
+        )
+        == 4
+    )
+    assert calls[2:] == list(routes)
+    assert secret not in db.with_suffix(".sqlite.report.json").read_text()
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT Id,ParentId FROM Child ORDER BY Id").fetchall() == [
+            (8, 3),
+            (9, 4),
+        ]
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"$expand": "Parent"},
+        {"$apply": "groupby((ParentId))"},
+        {"$select": "Parent($expand=Children)"},
+        {"$top": "100"},
+    ],
+)
+def test_query_options_reject_loader_owned_or_shape_changing_queries(
+    wire: Callable, tmp_path: Path, option: dict[str, str]
+) -> None:
+    calls, _ = wire(METADATA, {})
+    capture = snapshot(tmp_path)
+    with pytest.raises(ValueError, match="supported|nested"):
+        populate(
+            capture,
+            tmp_path / "rows.sqlite",
+            request_options=options(),
+            query_options={"Children": option},
+        )
+    assert calls == ["/$metadata", "/"]
+
+
+def test_query_file_preserves_filters_for_inferred_relationships(
+    wire: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata = METADATA.replace('<Property Name="ParentId" Type="Edm.Int32"/>', "").replace(
+        '<ReferentialConstraint Property="ParentId" ReferencedProperty="Id"/>', ""
+    )
+    filter_option = "%24filter=Id+gt+2"
+    routes = {
+        f"/Children?%24expand=Parent&{filter_option}": [ok({"Id": 3, "Parent": {"Id": 5}})],
+        "/Parents": [ok({"Id": 5})],
+        f"/Children?{filter_option}": [(500, {}, {})],
+        f"/Children?{filter_option}&%24top=100&%24skip=0&%24orderby=Id": [ok({"Id": 3})],
+    }
+    calls, _ = wire(metadata, routes)
+    query_file = tmp_path / "queries.json"
+    query_file.write_text('{"Children":{"$filter":"Id gt 2"}}', encoding="utf-8")
+    database = tmp_path / "rows.sqlite"
+    capture = snapshot(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    main(
+        [
+            "populate",
+            str(capture),
+            "--out",
+            str(database),
+            "--token-stdin",
+            "--header",
+            f"X-Tenant:{TENANT}",
+            "--query-options",
+            str(query_file),
+            "--on-server-error",
+            "retry-paged",
+        ]
+    )
+    assert calls[2:] == list(routes)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT * FROM Child").fetchall() == [(3, 5)]
+
+
+def test_probe_retry_counts_toward_the_request_budget(wire: Callable, tmp_path: Path) -> None:
+    calls, waits = wire(
+        METADATA, {"/Parents?%24top=1": [(429, {}, {"Retry-After": "3"}), ok({"Id": 1})]}
+    )
+    report = probe_sets(
+        snapshot(tmp_path),
+        request_options=options(),
+        include=("Parents",),
+        delay=1,
+        max_requests=2,
+    )
+    assert report["stop_reason"] is None
+    assert report["request_count"] == report["probes"][0]["request_count"] == 2
+    assert report["probes"][0]["http_status"] == 200
+    assert calls[2:] == ["/Parents?%24top=1"] * 2 and waits[2:] == [1, 3]
 
 
 def test_fetch_with_one_prompt_and_report(

@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -61,7 +61,7 @@ class PopulationHTTP:
         self.requests = 0
 
     def get(
-        self, url: str, *, timeout: tuple[int, int], allow_redirects: bool
+        self, url: str, *, timeout: tuple[int, int], allow_redirects: bool, stream: bool = False
     ) -> requests.Response:
         """Retry only rate-limited and unavailable responses, with sanitized errors."""
         wait = self.delay
@@ -77,7 +77,9 @@ class PopulationHTTP:
                     ) from exc
             self.requests += 1
             try:
-                response = self.session.get(url, timeout=timeout, allow_redirects=allow_redirects)
+                response = self.session.get(
+                    url, timeout=timeout, allow_redirects=allow_redirects, stream=stream
+                )
             except requests.RequestException as exc:
                 raise RequestFailure(f"HTTP request failed ({type(exc).__name__}).") from None
             if response.status_code not in (429, 503) or attempt == 2:
@@ -94,12 +96,58 @@ class InitialUnpagedFailure(RequestFailure):
     """The first request for a collection returned HTTP 500 before any rows were read."""
 
 
-def offset_url(url: str, key: Sequence[str], size: int, offset: int) -> str:
-    """Build an offset page URL while retaining options such as the root expansion."""
+def query_url(url: str, options: dict[str, str]) -> str:
+    """Encode query parameters once, preserving the original service path."""
     parts = urlsplit(url)
-    query = parse_qsl(parts.query, keep_blank_values=True)
-    query.extend([("$top", str(size)), ("$skip", str(offset)), ("$orderby", ",".join(key))])
+    query = dict(parse_qsl(parts.query, keep_blank_values=True)) | options
     return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def offset_url(url: str, key: Sequence[str], size: int, offset: int) -> str:
+    """Add missing entity keys as ordering tie-breakers for offset paging."""
+    order = dict(parse_qsl(urlsplit(url).query)).get("$orderby", "")
+    terms = [term.strip() for term in order.split(",")] if order else []
+    if any(
+        not re.fullmatch(r"(?:[^\W\d]\w*/)*[^\W\d]\w*(?:\s+(?:asc|desc))?", term) for term in terms
+    ):
+        raise ValueError("Offset paging requires $orderby to use property paths.")
+    present = {term.split()[0] for term in terms}
+    order = ",".join([*terms, *(name for name in key if name not in present)])
+    return query_url(url, {"$top": str(size), "$skip": str(offset), "$orderby": order})
+
+
+def query_options_for_sets(value: object) -> dict[str, dict[str, str]]:
+    """Validate supported query options without echoing potentially sensitive values."""
+    if not isinstance(value, dict):
+        raise ValueError("Expected query options keyed by entity-set name.")
+    for name, query in value.items():
+        if not isinstance(name, str) or not name.isidentifier() or not isinstance(query, dict):
+            raise ValueError("Expected a query-options object for each entity-set name.")
+        for option, argument in query.items():
+            if option not in {"$filter", "$select", "$orderby"}:
+                raise ValueError("Only $filter, $select and $orderby are supported.")
+            if not isinstance(argument, str) or not argument.strip():
+                raise ValueError("Each query option must be a nonempty string.")
+            if option == "$select" and any(
+                item.strip() != "*" and not item.strip().isidentifier()
+                for item in argument.split(",")
+            ):
+                raise ValueError("$select must list properties or * without nested options.")
+    return value
+
+
+def read_query_file(path: str) -> dict[str, dict[str, str]]:
+    """Load a query-options file without echoing its contents in error messages."""
+    try:
+        value = decode_capture_json(Path(path).read_bytes(), "Query options")
+    except (OSError, ValueError):
+        raise argparse.ArgumentTypeError(
+            "Could not read a valid query-options JSON file."
+        ) from None
+    try:
+        return query_options_for_sets(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def page_rows(
@@ -275,13 +323,20 @@ def identity(entity: dict, record: dict, *, legacy: bool) -> tuple:
 class CollectionPaging:
     """Apply paging options by entity-set name and record HTTP 500 fallbacks."""
 
-    def __init__(self, default: int | None, overrides: Sequence[str], on_server_error: str) -> None:
+    def __init__(
+        self,
+        default: int | None,
+        overrides: Sequence[str],
+        on_server_error: str,
+        queries: dict[str, dict[str, str]],
+    ) -> None:
         if default is not None and (type(default) is not int or default < 1):
             raise ValueError("Page size must be a positive integer.")
         if on_server_error not in ("fail", "retry-paged"):
             raise ValueError("Server error mode must be fail or retry-paged.")
         self.default = default
         self.retry = on_server_error == "retry-paged"
+        self.queries = queries
         self.overrides: list[tuple[re.Pattern[str], int]] = []
         self.fallback_sets: set[str] = set()
         for rule in overrides:
@@ -315,6 +370,8 @@ class CollectionPaging:
             (value for pattern, value in reversed(self.overrides) if pattern.search(name)),
             self.default,
         )
+        if query := self.queries.get(name):
+            url = query_url(url, query)
 
         def row_key(row: dict) -> tuple:
             return identity(entity, row, legacy=legacy)
@@ -607,6 +664,139 @@ def load_set(
     return count
 
 
+def population_source(capture: Path, service_url: str | None) -> tuple[str, dict]:
+    """Read the inventory and service URL from a complete capture or standalone EDMX."""
+    if service_url is None:
+        metadata = (capture / METADATA_FILE).read_bytes()
+        uri, state = metadata_source(
+            read_manifest(capture), hashlib.sha256(metadata).hexdigest(), len(metadata)
+        )
+        if not uri or state != "complete" or not uri.endswith("/$metadata") or urlsplit(uri).query:
+            raise ValueError("Population requires a completed capture of a service metadata URL.")
+    else:
+        if not capture.is_file():
+            raise ValueError("--service-url with population requires a local metadata file.")
+        metadata = capture.read_bytes()
+        try:
+            uri = service_root(service_url) + "/$metadata"
+        except argparse.ArgumentTypeError as exc:
+            raise ValueError(str(exc)) from None
+    return uri, inventory(metadata, metadata_uri=uri)
+
+
+def select_sets(
+    schema: dict, include: Sequence[str], exclude: Sequence[str], queries: dict[str, dict[str, str]]
+) -> tuple[list[dict], list[dict]]:
+    """Apply inclusion and exclusion to discovered sets and reject unknown query targets."""
+    if queries.keys() - {item["name"] for item in schema["entity_sets"]}:
+        raise ValueError("Query options target an unknown entity set.")
+    try:
+        includes = [re.compile(pattern) for pattern in include]
+        excludes = [re.compile(pattern) for pattern in exclude]
+    except re.error:
+        raise ValueError("Invalid entity-set selection regex.") from None
+    selected, skipped = [], []
+    for item in schema["entity_sets"]:
+        name = item["name"]
+        if (includes and not any(p.search(name) for p in includes)) or any(
+            p.search(name) for p in excludes
+        ):
+            skipped.append({"name": name, "reason": "excluded"})
+        else:
+            selected.append(item)
+    return selected, skipped
+
+
+def validate_transport(uri: str, options: RequestOptions, delay: float, budget: int | None) -> None:
+    """Check pacing and credential requirements before making service requests."""
+    if budget is not None and budget < 1:
+        raise ValueError("The request limit must be positive.")
+    if not math.isfinite(delay) or delay < 0:
+        raise ValueError("The request delay must be a finite nonnegative number.")
+    if (
+        options.token or any(name.lower() == "authorization" for name in options.headers)
+    ) and urlsplit(uri).scheme != "https":
+        raise ValueError("Use an HTTPS service when supplying a bearer token.")
+
+
+@contextmanager
+def open_transport(
+    options: RequestOptions,
+    delay: float,
+    budget: int | None,
+    *,
+    session: requests.Session | None = None,
+    session_factory: Callable[[], requests.Session] | None = None,
+    configure: bool = True,
+) -> Iterator[PopulationHTTP]:
+    """Share the paced authenticated transport between probe and load operations."""
+    context = (
+        preserve_request_settings(session)
+        if session is not None
+        else (session_factory or requests.Session)()
+    )
+    with context as active:
+        if configure or session is None and session_factory is None:
+            options.configure(active)
+        elif options.token:
+            RequestOptions(options.token, trust_env=active.trust_env).configure(active)
+        if active.headers.get("Accept") in (None, "*/*"):
+            active.headers["Accept"] = "application/json"
+        yield PopulationHTTP(active, delay, budget)
+
+
+def probe_sets(
+    capture: Path,
+    *,
+    request_options: RequestOptions,
+    service_url: str | None = None,
+    delay: float = 0,
+    max_requests: int | None = None,
+    include: Sequence[str] = (),
+    exclude: Sequence[str] = (),
+    query_options: dict[str, dict[str, str]] | None = None,
+) -> dict:
+    """Check selected root collection routes with $top=1 and return only HTTP evidence."""
+    uri, schema = population_source(capture, service_url)
+    validate_transport(uri, request_options, delay, max_requests)
+    queries = query_options_for_sets({} if query_options is None else query_options)
+    selected, skipped = select_sets(schema, include, exclude, queries)
+    base = uri.removesuffix("$metadata")
+    probes = [{"name": item["name"], "state": "pending"} for item in selected]
+    stop_reason = None
+    with open_transport(request_options, delay, max_requests) as http:
+        for item, result in zip(selected, probes, strict=True):
+            name = item["name"]
+            if not item["root_collection"] or not name.isidentifier():
+                result.update(state="skipped", reason="no_unambiguous_root_route")
+                continue
+            url = query_url(base + quote(name, safe=""), queries.get(name, {}) | {"$top": "1"})
+            start = http.requests
+            try:
+                with http.get(
+                    url, timeout=(15, 60), allow_redirects=False, stream=True
+                ) as response:
+                    status = response.status_code
+                    result.update(state="checked", http_status=status)
+                    if status == 401:
+                        stop_reason = "token_expired_or_refused"
+            except RequestBudgetExceeded:
+                stop_reason = "request_budget_exhausted"
+                result.update(state="interrupted", reason=stop_reason)
+            except RequestFailure:
+                result.update(state="request_failed")
+            result["request_count"] = http.requests - start
+            if stop_reason:
+                break
+    return {
+        "service_url": request_options.redact(base),
+        "probes": probes,
+        "skipped_sets": skipped,
+        "request_count": http.requests,
+        "stop_reason": stop_reason,
+    }
+
+
 def populate(
     capture: Path,
     out: Path,
@@ -616,6 +806,7 @@ def populate(
     page_size: int | None = None,
     page_size_for: Sequence[str] = (),
     on_server_error: str = "fail",
+    query_options: dict[str, dict[str, str]] | None = None,
     request_options: RequestOptions | None = None,
     delay: float = 0,
     max_requests: int | None = None,
@@ -649,49 +840,25 @@ def populate(
     ]
     if {file.resolve() for file in destinations} & {file.resolve() for file in inputs}:
         raise ValueError("The database path would replace a population input.")
-    if page_limit < 1 or max_requests is not None and max_requests < 1:
-        raise ValueError("Page and request limits must be positive.")
-    if not math.isfinite(delay) or delay < 0:
-        raise ValueError("The request delay must be a finite nonnegative number.")
+    if page_limit < 1:
+        raise ValueError("The page limit must be positive.")
     if on_error not in ("abort", "skip"):
         raise ValueError("The population error mode must be abort or skip.")
-    paging = CollectionPaging(page_size, page_size_for, on_server_error)
-    try:
-        include_patterns = [re.compile(pattern) for pattern in include]
-        exclude_patterns = [re.compile(pattern) for pattern in exclude]
-    except re.error:
-        raise ValueError("Invalid entity-set selection regex.") from None
+    queries = query_options_for_sets({} if query_options is None else query_options)
+    paging = CollectionPaging(page_size, page_size_for, on_server_error, queries)
     if token and request_options is not None:
         raise ValueError("Supply credentials through token or request_options.")
-    if service_url is None:
-        metadata = (capture / METADATA_FILE).read_bytes()
-        uri, state = metadata_source(
-            read_manifest(capture), hashlib.sha256(metadata).hexdigest(), len(metadata)
-        )
-        if not uri or state != "complete" or not uri.endswith("/$metadata") or urlsplit(uri).query:
-            raise ValueError("Population requires a completed capture of a service metadata URL.")
-    else:
-        if not capture.is_file():
-            raise ValueError("--service-url with population requires a local metadata file.")
-        metadata = capture.read_bytes()
-        try:
-            uri = service_root(service_url) + "/$metadata"
-        except argparse.ArgumentTypeError as exc:
-            raise ValueError(str(exc)) from None
+    uri, schema = population_source(capture, service_url)
     options = request_options or RequestOptions(
         token, trust_env=session.trust_env if session else False
     )
-    if (
-        options.token or any(name.lower() == "authorization" for name in options.headers)
-    ) and urlsplit(uri).scheme != "https":
-        raise ValueError("Use an HTTPS service when supplying a bearer token.")
-    schema = inventory(metadata, metadata_uri=uri)
+    validate_transport(uri, options, delay, max_requests)
+    selected, skipped = select_sets(schema, include, exclude, queries)
     legacy = any(
         (item.get("namespace") or "").startswith("http://schemas.microsoft.com/ado/")
         for item in schema["schemas"]
     )
     out.parent.mkdir(parents=True, exist_ok=True)
-    skipped: list[dict] = []
     unresolved: list[dict] = []
     loaded: list[dict] = []
     report: dict = {
@@ -701,15 +868,6 @@ def populate(
     with tempfile.TemporaryDirectory(dir=out.parent) as work:
         staging = Path(work)
         recipe = compile_recipe(capture, staging / "recipe", metadata_uri=uri)
-        selected = []
-        for declaration in schema["entity_sets"]:
-            name = declaration["name"]
-            if (include_patterns and not any(p.search(name) for p in include_patterns)) or any(
-                p.search(name) for p in exclude_patterns
-            ):
-                skipped.append({"name": name, "reason": "excluded"})
-            else:
-                selected.append(declaration)
         sets = flat_records(recipe, selected)
         fallback = unresolved if on_error == "skip" or include or exclude else None
         plans = inferred_keys(recipe, sets, unresolved=fallback)
@@ -719,19 +877,15 @@ def populate(
                 child for child, _ in plan.columns
             )
         database = staging / "data.sqlite"
-        context = (
-            preserve_request_settings(session)
-            if session is not None
-            else (session_factory or requests.Session)()
+        transport = open_transport(
+            options,
+            delay,
+            max_requests,
+            session=session,
+            session_factory=session_factory,
+            configure=request_options is not None,
         )
-        with context as active_session, closing(sqlite3.connect(database)) as db:
-            if request_options is not None or session is None and session_factory is None:
-                options.configure(active_session)
-            elif options.token:
-                RequestOptions(token, trust_env=active_session.trust_env).configure(active_session)
-            if active_session.headers.get("Accept") in (None, "*/*"):
-                active_session.headers["Accept"] = "application/json"
-            http = PopulationHTTP(active_session, delay, max_requests)
+        with transport as http, closing(sqlite3.connect(database)) as db:
             db.executescript((staging / "recipe/schema.sql").read_text(encoding="utf8"))
             for setting, value in recipe["required_pragmas"].items():
                 db.execute(f"PRAGMA {setting} = {value}")
@@ -797,9 +951,30 @@ def populate(
     return sum(item["rows"] for item in loaded)
 
 
-def add_population_arguments(parser: argparse.ArgumentParser) -> None:
+def add_population_arguments(parser: argparse.ArgumentParser, *, allow_probe: bool = False) -> None:
     """Register population switches shared by populate and fetch."""
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=not allow_probe,
+        help=(
+            "SQLite output path, or an optional JSON report path with --probe"
+            if allow_probe
+            else "SQLite output path"
+        ),
+    )
+    if allow_probe:
+        parser.add_argument(
+            "--probe",
+            action="store_true",
+            help="check selected sets with $top=1 and emit an HTTP report",
+        )
+    parser.add_argument(
+        "--query-options",
+        type=read_query_file,
+        metavar="FILE",
+        help="JSON mapping of entity-set names to query options",
+    )
     parser.add_argument("--max-pages-per-set", type=int, default=1000)
     parser.add_argument("--page-size", type=int, metavar="N", help="read ordered offset pages")
     parser.add_argument(
@@ -841,6 +1016,7 @@ def run_population(
             page_size=args.page_size,
             page_size_for=args.page_size_for,
             on_server_error=args.on_server_error,
+            query_options=args.query_options,
             request_options=options,
             delay=args.delay,
             max_requests=args.max_requests,
@@ -864,13 +1040,45 @@ def run_population(
         )
 
 
+def run_probe(
+    parser: argparse.ArgumentParser, source: Path, args: argparse.Namespace, options: RequestOptions
+) -> None:
+    """Print the HTTP report and optionally write it to a new file."""
+    try:
+        if args.out is not None and (args.out.exists() or args.out.is_symlink()):
+            raise ValueError("Choose a new probe report path.")
+        report = probe_sets(
+            source,
+            request_options=options,
+            service_url=args.service_url,
+            delay=args.delay,
+            max_requests=args.max_requests,
+            include=args.include,
+            exclude=args.exclude,
+            query_options=args.query_options,
+        )
+        body = json.dumps(report, indent=2) + "\n"
+        if args.out is not None:
+            with args.out.open("x", encoding="utf-8") as stream:
+                stream.write(body)
+        print(body, end="")
+    except requests.RequestException as exc:
+        parser.exit(1, f"Probe failed during an HTTP request ({type(exc).__name__}).\n")
+    except (OSError, ValueError, KeyError) as exc:
+        parser.exit(1, f"Probe failed: {options.redact(str(exc))}\n")
+    if report["stop_reason"] == "token_expired_or_refused":
+        parser.exit(1, "HTTP 401: token expired or refused.\n")
+    if report["stop_reason"] == "request_budget_exhausted":
+        parser.exit(1, "Probe request budget reached.\n")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Populate a new SQLite database from saved metadata and its live service."""
     parser = argparse.ArgumentParser(prog="odatasql populate", description=main.__doc__)
     parser.add_argument("capture", type=Path, nargs="?")
     parser.add_argument("--metadata", type=Path)
     parser.add_argument("--service-url")
-    add_population_arguments(parser)
+    add_population_arguments(parser, allow_probe=True)
     add_request_arguments(parser)
     args = parser.parse_args(argv)
     if args.capture is not None:
@@ -881,8 +1089,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         source = args.metadata
     else:
         parser.error("Supply a capture directory or --metadata FILE --service-url URL.")
+    if not args.probe and args.out is None:
+        parser.error("--out is required when populating a database.")
     try:
         options = read_request_options(args)
     except ValueError as exc:
         parser.error(str(exc))
-    run_population(parser, source, args, options, service_url=args.service_url)
+    if args.probe:
+        run_probe(parser, source, args, options)
+    else:
+        run_population(parser, source, args, options, service_url=args.service_url)

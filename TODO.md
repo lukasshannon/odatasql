@@ -6,8 +6,8 @@
 
 - [x] **Client-driven paging.** Use `--page-size N` and repeatable `--page-size-for REGEX=N` to request ordered offset pages. Follow any server continuations for the remaining pages. Stop if a repeated page shows the service is ignoring `$skip`.
 - [x] **Fallback to client-driven paging.** Use `--on-server-error retry-paged` to retry a set with 100 rows per page after an initial unpaged HTTP 500. The report lists attempted fallbacks.
-- [ ] **Probe mode.** Add `odatasql populate --probe` to request one row with `$top=1` from each selected set, count the probes against the request budget, and report HTTP statuses without writing a database.
-- [ ] **Per-set query options.** Accept a JSON file that maps set names to `$filter`, `$select`, and `$orderby` options. Reject row-shape changes such as `$expand` and `$apply`.
+- [x] **Probe mode.** Use `odatasql populate --probe` to request `$top=1` from each selected set and report HTTP statuses without writing a database. Probes and retries share a request budget.
+- [x] **Per-set query options.** Use `--query-options FILE` to apply `$filter`, `$select`, and `$orderby` by entity set. Shape-changing options such as `$expand` and `$apply` are rejected.
 
 ### Reporting
 
