@@ -1,5 +1,13 @@
 # Version history
 
+## 1.2.0
+
+Full capture follows external metadata references, checks metadata routes advertised by the service or declared by an adapter, and records the results in `metadata-report.json`. The compiler verifies and uses captured XML references offline.
+
+Population adds client-driven paging, an opt-in paging fallback on an initial HTTP 500, set probes, and per-set query options. Reports include value-free row constraint diagnostics, grouped set skips, unresolved relationship causes, timing, and opt-in sanitized service errors. The Python API emits progress events, and the CLI displays progress on stderr.
+
+Use `--resume` to checkpoint completed sets and continue after an interruption, a rejected token, or request budget exhaustion. The loader verifies the metadata and load options before reusing completed sets. [Population guide](populate.md)
+
 ## 1.1.0
 
 Capture and population accept custom headers, secure header input, and opt-in Requests environment settings. Fetch combines capture and population with a single credential prompt. Population supports request pacing and budgets, bounded retry, entity-set filters, per-set rollback, explicit foreign-key repair, JSON reports, and database replacement with a backup. The default still aborts on an entity-set failure.

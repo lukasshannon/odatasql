@@ -14,10 +14,10 @@ Review `mapping.json` for inferred relationships and rules the loader must enfor
 
 Use Python 3.12 or later with SQLite 3.38 or later. Check the SQLite version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 
-Install the public v1.1.0 wheel directly from GitHub. The URL pins the SHA-256 digest of the tested wheel.
+Install the public v1.2.0 wheel directly from GitHub.
 
 ```sh
-python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.1.0/odatasql-1.1.0-py3-none-any.whl#sha256=c7af823ae3204a35b0bb982323d9a842ffb15f8e9c7a274b36b5cc4aef42e230"
+python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.2.0/odatasql-1.2.0-py3-none-any.whl"
 ```
 
 ### Install from source
@@ -43,7 +43,7 @@ sqlite3 build/service.db ".read build/recipe/schema.sql" ".tables"
 
 Use `--prompt-token` to enter a bearer token without putting it in shell history. For automation, `--token-stdin` reads the token from a secure input stream. Use HTTPS for authenticated services. Keep captures and databases outside version control. [Capture and authentication](docs/capture.md)
 
-With an install from the current source tree, use `capture --mode full` to follow external metadata references and check additional routes advertised by the service or declared by an adapter. Read `metadata-report.json` in the capture directory for HTTP results, failures and saved files. The compiler uses verified XML references from that capture offline. Supply any missing XML with `--reference URI FILE`. [Full capture](docs/capture.md#full-capture-and-metadata-report)
+Use `capture --mode full` to follow external metadata references and check additional routes advertised by the service or declared by an adapter. Read `metadata-report.json` in the capture directory for HTTP results, failures and saved files. The compiler uses verified XML references from that capture offline. Supply any missing XML with `--reference URI FILE`. [Full capture](docs/capture.md#full-capture-and-metadata-report)
 
 Open `build/recipe/schema.html` to review each property and its storage. If navigation mappings are inferred or depend on loader behavior, review `mapping.json` before importing rows. [External schema documents](docs/external-schemas.md)
 
