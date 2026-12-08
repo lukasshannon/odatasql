@@ -1048,19 +1048,17 @@ def compile_model(
     bindings = direct_set_bindings(model, containers, relations, resolved_bindings)
     subtype_members: dict[str, dict[str, dict[tuple[str, str], Element]]] = {}
     for resolved in resolved_bindings:
-        source = resolved.source
-        if source.containment or not source.subtype_properties:
-            continue
-        root_property = source.storage_path.split("/", 1)[0]
-        root_type = next(
-            owner
-            for owner in model.lineage(source.source_types[0])
-            if root_property in tables[owner].props
-        )
-        for path, owner, prop in source.subtype_properties:
-            subtype_members.setdefault(root_type, {}).setdefault(path, {})[
-                owner, prop.attrib["Name"]
-            ] = prop
+        for typ, step in zip(resolved.source.source_types, resolved.source.steps, strict=True):
+            if not step.subtype_properties:
+                continue
+            root_property = step.storage_path.split("/", 1)[0]
+            root_type = next(
+                owner for owner in model.lineage(typ) if root_property in tables[owner].props
+            )
+            for path, owner, prop in step.subtype_properties:
+                subtype_members.setdefault(root_type, {}).setdefault(path, {})[
+                    owner, prop.attrib["Name"]
+                ] = prop
     collections: list[Table] = []
     structured: list[dict] = []
     for entity, table in tables.items():

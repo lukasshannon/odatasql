@@ -12,7 +12,7 @@
 
 ### Relationships and bindings
 
-- [ ] **Remaining path-specific bindings.** Enforce bindings for complex paths through containment, recursive paths, containment destinations and inherited resource views that share an origin.
+- [ ] **Remaining path-specific bindings.** Enforce bindings for recursive paths, containment destinations and inherited resource views that share an origin.
 - [ ] **Complex navigation partners.** Extend inverse partners to paths through collection items, subtype casts and ancestor-owned properties. Verify both directions with metadata and companion input, including constraints declared on both ends.
 - [ ] **Subtype-specific referential comparisons.** Enforce comparisons declared on the narrow end of a partnered navigation. Exercise both foreign-key and link-table storage, and verify that same-key siblings in separate sets are unaffected.
 - [ ] **Containment partners narrowed by a subtype cast.** Verify reparenting, deletion and owner-scoped identity across the cast.

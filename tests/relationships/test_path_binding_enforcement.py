@@ -218,3 +218,231 @@ def test_most_specific_target_cast_applies_to_link_table_rows() -> None:
             with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
                 link(db, *wrong)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize(
+    ("owner_layout", "complex_leaf"),
+    [
+        ("direct", True),
+        ("inline", False),
+        ("inline", True),
+        ("collection", False),
+        ("collection", True),
+    ],
+)
+def test_binding_follows_the_specific_containment_owner_and_complex_occurrence(
+    owner_layout: str, complex_leaf: bool
+) -> None:
+    if owner_layout == "direct":
+        properties = """
+          <NavigationProperty Name="Left" Type="Collection(D.Part)" ContainsTarget="true"/>
+          <NavigationProperty Name="Right" Type="Collection(D.Part)" ContainsTarget="true"/>"""
+        left, right = "Left", "Right"
+    else:
+        value_type = "D.Group" if owner_layout == "inline" else "Collection(D.Group)"
+        properties = f"""
+          <Property Name="Left" Type="{value_type}" Nullable="false"/>
+          <Property Name="Right" Type="{value_type}" Nullable="false"/>"""
+        left, right = "Left/Parts", "Right/Parts"
+    leaf = "Details/Ref" if complex_leaf else "Ref"
+    part_property = (
+        '<Property Name="Details" Type="D.Details" Nullable="false"/>'
+        if complex_leaf
+        else '<NavigationProperty Name="Ref" Type="D.Target"/>'
+    )
+    model = Model(f"""<Edmx xmlns="http://docs.oasis-open.org/odata/ns/edmx" Version="4.01">
+      <DataServices><Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Demo" Alias="D">
+        <ComplexType Name="Group">
+          <NavigationProperty Name="Parts" Type="Collection(D.Part)" ContainsTarget="true"/>
+        </ComplexType>
+        <ComplexType Name="Details"><NavigationProperty Name="Ref" Type="D.Target"/></ComplexType>
+        <EntityType Name="Root">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+          {properties}
+        </EntityType>
+        <EntityType Name="Part">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+          {part_property}
+        </EntityType>
+        <EntityType Name="Target">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        </EntityType>
+        <EntityContainer Name="Api">
+          <EntitySet Name="Roots" EntityType="D.Root">
+            <NavigationPropertyBinding Path="{left}/{leaf}" Target="First"/>
+            <NavigationPropertyBinding Path="{right}/{leaf}" Target="Second"/>
+          </EntitySet>
+          <EntitySet Name="Guests" EntityType="D.Root"/>
+          <EntitySet Name="First" EntityType="D.Target"/>
+          <EntitySet Name="Second" EntityType="D.Target"/>
+        </EntityContainer>
+      </Schema></DataServices>
+    </Edmx>""")
+    sql, report = compile_model(model, model.relationships())
+    if complex_leaf:
+        (ref,) = report["complex_navigations"]["Demo.Details.Ref"]["locations"]
+    else:
+        ref = relationship(report, "Demo.Part.Ref")
+    assert {
+        (entry["declared_path"], entry["target"]) for entry in report["path_binding_enforcement"]
+    } == {(f"{left}/{leaf}", "Demo.Api/First"), (f"{right}/{leaf}", "Demo.Api/Second")}
+    set_col = next(child for child, parent in ref["sql_columns"] if parent == "@set")
+
+    def write_part(db: sqlite3.Connection, side: str, source_set: str, target_set: str) -> None:
+        origin = f"Demo.Api/{source_set}"
+        part_scope = f"opaque-{source_set}-{side}"
+        owner = {"@set": origin, "Id": 1}
+        if owner_layout == "direct":
+            containment = relationship(report, f"Demo.Root.{side}")
+        else:
+            (containment,) = [
+                loc
+                for loc in report["containment_targets"]["Demo.Group.Parts"]["locations"]
+                if loc["source_path"] == f"{side}/Parts"
+            ]
+            if owner_layout == "collection":
+                (layout,) = [c for c in report["collections"] if c["property"] == side]
+                owner = {child: owner[parent] for child, parent in layout["owner_reference"]}
+                owner[layout["position"]] = 2
+                insert(db, layout["collection_table"], owner)
+        values = fk_values(containment, owner) | fk_values(
+            ref, {"@set": f"Demo.Api/{target_set}", "Id": 1}
+        )
+        insert(db, "Part", {"@set": part_scope, "Id": 1, **values})
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            for origin in ("First", "Second"):
+                insert(db, "Target", {"@set": f"Demo.Api/{origin}", "Id": 1})
+            for origin in ("Roots", "Guests"):
+                insert(db, "Root", {"@set": f"Demo.Api/{origin}", "Id": 1})
+            write_part(db, "Left", "Roots", "First")
+            write_part(db, "Right", "Roots", "Second")
+            # A separate root set has no binding and may use either target.
+            write_part(db, "Left", "Guests", "Second")
+        for side, wrong in (("Left", "Second"), ("Right", "First")):
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+                db.execute(
+                    f'UPDATE Part SET {q(set_col)}=? WHERE "@set"=?',
+                    (f"Demo.Api/{wrong}", f"opaque-Roots-{side}"),
+                )
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_cast_on_a_complex_collection_owner_rechecks_contained_references() -> None:
+    model = Model("""<Edmx xmlns="http://docs.oasis-open.org/odata/ns/edmx" Version="4.01">
+      <DataServices><Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Demo" Alias="D">
+        <ComplexType Name="Group">
+          <NavigationProperty Name="Parts" Type="Collection(D.Part)" ContainsTarget="true"/>
+        </ComplexType>
+        <ComplexType Name="Special" BaseType="D.Group"/>
+        <EntityType Name="Root">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+          <Property Name="Groups" Type="Collection(D.Group)" Nullable="false"/>
+        </EntityType>
+        <EntityType Name="Part">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+          <NavigationProperty Name="Ref" Type="D.Target"/>
+        </EntityType>
+        <EntityType Name="Target">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        </EntityType>
+        <EntityContainer Name="Api">
+          <EntitySet Name="Roots" EntityType="D.Root">
+            <NavigationPropertyBinding Path="Groups/Parts/Ref" Target="Default"/>
+            <NavigationPropertyBinding Path="Groups/D.Special/Parts/Ref" Target="Preferred"/>
+          </EntitySet>
+          <EntitySet Name="Default" EntityType="D.Target"/>
+          <EntitySet Name="Preferred" EntityType="D.Target"/>
+        </EntityContainer>
+      </Schema></DataServices>
+    </Edmx>""")
+    sql, report = compile_model(model, model.relationships())
+    (group,) = report["structured_properties"]
+    (layout,) = report["collections"]
+    (containment,) = report["containment_targets"]["Demo.Group.Parts"]["locations"]
+    ref = relationship(report, "Demo.Part.Ref")
+    set_col = next(child for child, parent in ref["sql_columns"] if parent == "@set")
+    owner = {layout["owner_columns"][0]: 1, layout["position"]: 2}
+    promote = (
+        f"UPDATE {q(group['owner_table'])} SET {q(group['type_column'])}='Demo.Special'"
+        f" WHERE {q(layout['position'])}=2"
+    )
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            for origin in ("Default", "Preferred"):
+                insert(db, "Target", {"@set": f"Demo.Api/{origin}", "Id": 1})
+            insert(db, "Root", {"Id": 1})
+            insert(db, group["owner_table"], owner)
+            insert(
+                db,
+                "Part",
+                {
+                    "@set": "opaque-part-scope",
+                    "Id": 1,
+                    **fk_values(containment, owner),
+                    **fk_values(ref, {"@set": "Demo.Api/Default", "Id": 1}),
+                },
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            db.execute(promote)
+        with db:
+            db.execute(promote)
+            db.execute(f"UPDATE Part SET {q(set_col)}='Demo.Api/Preferred'")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            db.execute(f"UPDATE Part SET {q(set_col)}='Demo.Api/Default'")
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_registering_scalar_containment_rechecks_the_existing_target_set() -> None:
+    model = Model("""<Edmx xmlns="http://docs.oasis-open.org/odata/ns/edmx" Version="4.01">
+      <DataServices><Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Demo" Alias="D">
+        <ComplexType Name="Details">
+          <NavigationProperty Name="Part" Type="D.Part" ContainsTarget="true"/>
+        </ComplexType>
+        <EntityType Name="Root">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+          <Property Name="Details" Type="D.Details" Nullable="false"/>
+        </EntityType>
+        <EntityType Name="Part">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+          <NavigationProperty Name="Ref" Type="D.Target"/>
+        </EntityType>
+        <EntityType Name="Target">
+          <Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        </EntityType>
+        <EntityContainer Name="Api">
+          <EntitySet Name="Roots" EntityType="D.Root">
+            <NavigationPropertyBinding Path="Details/Part/Ref" Target="Preferred"/>
+          </EntitySet>
+          <EntitySet Name="Preferred" EntityType="D.Target"/>
+          <EntitySet Name="Other" EntityType="D.Target"/>
+        </EntityContainer>
+      </Schema></DataServices>
+    </Edmx>""")
+    sql, report = compile_model(model, model.relationships())
+    (location,) = report["containment_targets"]["Demo.Details.Part"]["locations"]
+    assert location["foreign_key_on"] == "owner"
+    part = {"@set": "opaque-part-scope", "Id": 1}
+    reference = relationship(report, "Demo.Part.Ref")
+    root_fields = fk_values(location, part)
+    bind = f"UPDATE Root SET {', '.join(f'{q(col)}=?' for col in root_fields)} WHERE Id=1"
+    set_col = next(child for child, parent in reference["sql_columns"] if parent == "@set")
+    registry = q(location["scope_binding"]["table"])
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(sql)
+        with db:
+            insert(db, "Root", {"Id": 1})
+            for origin in ("Other", "Preferred"):
+                insert(db, "Target", {"@set": f"Demo.Api/{origin}", "Id": 1})
+            insert(db, "Part", part | fk_values(reference, {"@set": "Demo.Api/Other", "Id": 1}))
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), db:
+            db.execute(bind, tuple(root_fields.values()))
+        assert db.execute(f"SELECT count(*) FROM {registry}").fetchone() == (0,)
+        with db:
+            db.execute(bind, tuple(root_fields.values()))
+            db.execute(f"UPDATE Part SET {q(set_col)}='Demo.Api/Preferred'")
+        assert db.execute(f"SELECT count(*) FROM {registry}").fetchone() == (1,)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

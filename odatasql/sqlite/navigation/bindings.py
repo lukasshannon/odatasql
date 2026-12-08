@@ -14,18 +14,23 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class NavigationStep:
+    """One navigation and the complex values traversed from its owning entity."""
+
+    navigation: str
+    storage_path: str
+    complex_types: tuple[tuple[str, str], ...]
+    subtype_properties: tuple[tuple[str, str, Element], ...]
+
+
+@dataclass(frozen=True)
 class Endpoint:
-    """A resolved navigation property, its target type, and its canonical binding path."""
+    """A binding path with one local step per containment edge and final navigation."""
 
     entity_type: str
-    navigation: str
     path: str
-    containment: tuple[str, ...]
     source_types: tuple[str, ...]
-    entity_path: bool
-    complex_types: tuple[tuple[str, str], ...]
-    storage_path: str
-    subtype_properties: tuple[tuple[str, str, Element], ...]
+    steps: tuple[NavigationStep, ...]
 
 
 @dataclass(frozen=True)
@@ -185,8 +190,7 @@ class BindingPaths:
         navigation = None
         canonical = []
         owners = [start]
-        containment = []
-        entity_path = True
+        steps: list[NavigationStep] = []
         complex_types: dict[str, str] = {}
         storage_segments: list[str] = []
         declared_complex: str | None = None
@@ -225,7 +229,6 @@ class BindingPaths:
                     f"{context}: containment target cannot traverse collection {segment}"
                 )
             if member.tag.endswith("}Property"):
-                entity_path = False
                 element = self.model.elements.get(typ)
                 if last or element is None or not element.tag.endswith("}ComplexType"):
                     raise ValueError(
@@ -247,7 +250,19 @@ class BindingPaths:
                         (parent_path, base, prop) for base, prop in additional.values()
                     )
             kind = "EntityType"
+            declared_complex = None
             navigation = f"{owner}.{segment}"
+            steps.append(
+                NavigationStep(
+                    navigation,
+                    "/".join(storage_segments),
+                    tuple(complex_types.items()),
+                    tuple(subtype_properties),
+                )
+            )
+            storage_segments.clear()
+            complex_types.clear()
+            subtype_properties.clear()
             contains = navigation in self.model.containment_targets
             if containment_target:
                 if not contains:
@@ -255,7 +270,6 @@ class BindingPaths:
                         f"{context}: target navigation {navigation} must be containment"
                     )
             elif contains:
-                containment.append(navigation)
                 owners.append(typ)
                 navigation = None  # The source path must later reach a non-containment navigation.
             elif any("." not in part for part in segments[index + 1 :]):
@@ -266,17 +280,7 @@ class BindingPaths:
         if navigation is None:
             required = "containment" if containment_target else "non-containment"
             raise ValueError(f"{context}: binding path must end in a {required} navigation")
-        return Endpoint(
-            typ,
-            navigation,
-            "/".join(canonical),
-            tuple(containment),
-            tuple(owners),
-            entity_path,
-            tuple(complex_types.items()),
-            "/".join(storage_segments),
-            tuple(subtype_properties),
-        )
+        return Endpoint(typ, "/".join(canonical), tuple(owners), tuple(steps))
 
 
 def binding_target(
@@ -334,14 +338,14 @@ def resolve_resource_bindings(
         if "/" in path or destination is None:
             specialized.add(tuple(part for part in source.path.split("/") if "." not in part))
             resource.setdefault("path_bindings", {})[source.path] = {
-                "navigation": source.navigation,
+                "navigation": source.steps[-1].navigation,
                 "navigation_type": source.entity_type,
                 "target": target_path,
                 "target_type": actual,
             }
             continue
         if resource["kind"] == destination["kind"] == "EntitySet":
-            pairs[source.navigation] = path, destination["origin"]
+            pairs[source.steps[-1].navigation] = path, destination["origin"]
     return {nav: origin for nav, (path, origin) in pairs.items() if (path,) not in specialized}
 
 

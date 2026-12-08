@@ -205,9 +205,10 @@ def locations(
                 key_names.index(scopes[parent.name])
             ]
     cast_members = {
-        (rule.source.storage_path, rule.source.navigation)
+        (step.storage_path, step.navigation)
         for rule in rules
-        if not rule.source.containment and rule.source.complex_types
+        for step in rule.source.steps
+        if step.complex_types
     }
     paths = BindingPaths(model) if cast_members else None
     for owner_type, owner in tables.items():
