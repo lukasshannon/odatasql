@@ -11,7 +11,7 @@ Run commands from the repository root. The catalog examples include generated re
 | [Dataverse Choices](dataverse-choices/README.md) | Offline capture with English and French labels, sample apples and a SQLite lookup query. |
 | [Northwind v4](northwind-v4/README.md) | Captures metadata. Compilation rejects a floating-point key. |
 | [OData Demo V4](odata-demo-v4/README.md) | Captures metadata. Compilation rejects the supplied SRID facet. |
-| [TripPin Web API](trippin/README.md) | Captures session metadata. Compilation rejects a navigation binding cast. |
+| [TripPin Web API](trippin/README.md) | Captures session metadata and compiles the abbreviated Flight/Airline navigation binding. |
 | [Northwind v3](northwind-v3/README.md) | Upstream Northwind service. |
 | [OData Demo V3](odata-demo-v3/README.md) | Captures and compiles into 10 entity tables with 5 relationships. |
 | [Northwind v2](northwind-v2/README.md) | Captured and compiled into 26 entity tables. |

@@ -20,6 +20,20 @@ class Endpoint:
     entity_type: str
     navigation: str
     path: str
+    containment: tuple[str, ...]
+    source_types: tuple[str, ...]
+    entity_path: bool
+
+
+@dataclass(frozen=True)
+class ResolvedBinding:
+    """One source declaration and its resolved navigation and destination."""
+
+    resource: dict
+    source: Endpoint
+    destination: dict | None
+    target_path: str
+    declared_path: str
 
 
 class BindingPaths:
@@ -53,6 +67,29 @@ class BindingPaths:
         ):
             raise ValueError(f"{context}: invalid type cast from {typ} to {segment}")
         return name
+
+    def implicit_containment(self, start: str, cast: str, context: str) -> tuple[str, ...]:
+        """Expand an abbreviated leading cast only through one unambiguous containment path."""
+        if cast not in self.model.entities or start in self.model.lineage(cast):
+            return ()
+        pending: list[tuple[str, tuple[str, ...], frozenset[str]]] = [
+            (start, (), frozenset({start}))
+        ]
+        found: tuple[str, ...] = ()
+        while pending:
+            current, path, seen = pending.pop()
+            if path and current in self.model.lineage(cast):
+                if found:
+                    raise ValueError(f"{context}: ambiguous containment path to type cast {cast}")
+                found = path
+                continue
+            for owner in self.model.lineage(current):
+                for node in edm_children(self.model.entities[owner], "NavigationProperty"):
+                    name = node.attrib["Name"]
+                    target = self.model.containment_targets.get(f"{owner}.{name}")
+                    if target is not None and target not in seen:
+                        pending.append((target, (*path, name), seen | {target}))
+        return found
 
     def partner(self, start: str, path: str, context: str) -> tuple[tuple[str, str], Element]:
         """Return the declaration key for an entity cast or the occurrence of an inline member."""
@@ -123,6 +160,12 @@ class BindingPaths:
         kind = "EntityType"
         navigation = None
         canonical = []
+        owners = [start]
+        containment = []
+        entity_path = True
+        if not containment_target and "." in segments[0]:
+            prefix = self.implicit_containment(start, self.model.resolve(segments[0]), context)
+            segments = (*prefix, *segments)
         for index, segment in enumerate(segments):
             last = index == len(segments) - 1
             if "." in segment:
@@ -130,6 +173,8 @@ class BindingPaths:
                 if last and navigation and (containment_target or version == "4.0"):
                     raise ValueError(f"{context}: trailing type cast is not allowed here")
                 canonical.append(typ)
+                if navigation is None:
+                    owners[-1] = typ
                 continue
 
             owner, member = self.member(typ, kind, segment, context)
@@ -141,6 +186,7 @@ class BindingPaths:
                     f"{context}: containment target cannot traverse collection {segment}"
                 )
             if member.tag.endswith("}Property"):
+                entity_path = False
                 element = self.model.elements.get(typ)
                 if last or element is None or not element.tag.endswith("}ComplexType"):
                     raise ValueError(
@@ -159,6 +205,8 @@ class BindingPaths:
                         f"{context}: target navigation {navigation} must be containment"
                     )
             elif contains:
+                containment.append(navigation)
+                owners.append(typ)
                 navigation = None  # The source path must later reach a non-containment navigation.
             elif any("." not in part for part in segments[index + 1 :]):
                 raise ValueError(
@@ -168,7 +216,9 @@ class BindingPaths:
         if navigation is None:
             required = "containment" if containment_target else "non-containment"
             raise ValueError(f"{context}: binding path must end in a {required} navigation")
-        return Endpoint(typ, navigation, "/".join(canonical))
+        return Endpoint(
+            typ, navigation, "/".join(canonical), tuple(containment), tuple(owners), entity_path
+        )
 
 
 def binding_target(
@@ -195,17 +245,16 @@ def binding_target(
 
 
 def resolve_resource_bindings(
-    paths: BindingPaths, containers: dict, resource: dict
+    paths: BindingPaths,
+    containers: dict,
+    resource: dict,
+    resolved: list[ResolvedBinding] | None = None,
 ) -> dict[str, str]:
     """Record resolved paths and return this declaration's unconditional named-set targets."""
     model = paths.model
     pairs = {}
     declared = resource["declared_navigation_bindings"]
-    specialized = {
-        tuple(part for part in path.split("/") if "." not in part)
-        for path in declared
-        if "/" in path
-    }
+    specialized: set[tuple[str, ...]] = set()
     seen = set()
     container_name = resource["declaration"].partition("/")[0]
     version = model.container_versions[container_name]
@@ -222,7 +271,10 @@ def resolve_resource_bindings(
             source.entity_type
         ) and source.entity_type not in model.lineage(actual):
             raise ValueError(f"{context}: incompatible navigation target {target}")
+        if resolved is not None:
+            resolved.append(ResolvedBinding(resource, source, destination, target_path, path))
         if "/" in path or destination is None:
+            specialized.add(tuple(part for part in source.path.split("/") if "." not in part))
             resource.setdefault("path_bindings", {})[source.path] = {
                 "navigation": source.navigation,
                 "navigation_type": source.entity_type,
@@ -230,20 +282,23 @@ def resolve_resource_bindings(
                 "target_type": actual,
             }
             continue
-        if resource["kind"] == destination["kind"] == "EntitySet" and (path,) not in specialized:
-            pairs[source.navigation] = destination["origin"]
-    return pairs
+        if resource["kind"] == destination["kind"] == "EntitySet":
+            pairs[source.navigation] = path, destination["origin"]
+    return {nav: origin for nav, (path, origin) in pairs.items() if (path,) not in specialized}
 
 
 def direct_navigation_pairs(
-    model: Model, containers: dict, navigation_roles: dict[str, tuple[str, str]]
+    model: Model,
+    containers: dict,
+    navigation_roles: dict[str, tuple[str, str]],
+    resolved: list[ResolvedBinding] | None = None,
 ) -> Iterator[tuple[str, str, str, str]]:
     """Emit only bounds that hold across declarations sharing the same stored origin."""
     paths = BindingPaths(model)
     views: dict[str, list[tuple[str, dict[str, str]]]] = {}
     for container in containers.values():
         for resource in container["resources"].values():
-            pairs = resolve_resource_bindings(paths, containers, resource)
+            pairs = resolve_resource_bindings(paths, containers, resource, resolved)
             if resource["kind"] == "EntitySet":
                 views.setdefault(resource["origin"], []).append((resource["entity_type"], pairs))
 

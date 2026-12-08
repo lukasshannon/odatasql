@@ -1,6 +1,6 @@
 # TripPin Web API
 
-The service assigns a session URL. Capture succeeds with the assigned root. The compiler currently rejects the Flight/Airline cast on the People navigation binding.
+The service assigns a session URL. Capture uses the assigned root. The compiler resolves the abbreviated Flight/Airline binding through `Trips/PlanItems` and validates the target origin in SQLite. The offline regression models the published cast and includes a second airline set to exercise rejection of a wrong origin.
 
 Run from the repository root using PowerShell 7.
 

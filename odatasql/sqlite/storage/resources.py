@@ -11,7 +11,7 @@ from odatasql.csdl import EntityContainer, EntitySet
 from odatasql.schema.containers import container_members, inherited_members, navigation_bindings
 from odatasql.schema.namespaces import edm_children
 from odatasql.sqlite.model import Relation
-from odatasql.sqlite.navigation.bindings import direct_navigation_pairs
+from odatasql.sqlite.navigation.bindings import ResolvedBinding, direct_navigation_pairs
 from odatasql.sqlite.storage.collection_order import CollectionTags, order_mapping
 from odatasql.sqlite.storage.columns import literal, q
 
@@ -149,7 +149,10 @@ def association_set_origins(
 
 
 def direct_set_bindings(
-    model: Model, containers: dict, relations: Iterable[Relation]
+    model: Model,
+    containers: dict,
+    relations: Iterable[Relation],
+    resolved: list[ResolvedBinding] | None = None,
 ) -> dict[str, dict[str, dict[str, set[str]]]]:
     """Index set pairs by relationship, navigation direction, and source identity."""
     bindings: dict[str, dict[str, dict[str, set[str]]]] = defaultdict(
@@ -180,7 +183,7 @@ def direct_set_bindings(
                 bindings[association]["principal"][principal_set].add(dependent_set)
                 bindings[association]["dependent"][dependent_set].add(principal_set)
     for relation, role, source, target in direct_navigation_pairs(
-        model, containers, navigation_roles
+        model, containers, navigation_roles, resolved
     ):
         bindings[relation][role][source].add(target)
     return bindings

@@ -10,7 +10,7 @@ The optional crawler captures a service definition for offline use. Selecting th
 
 With an install from the current source tree, review `coverage` in `mapping.json` or **Per-feature coverage** in `schema.html` for the rules enforced by SQLite, checked by codecs, or left to callers. Use `odatasql compile --strict` to reject covered enforcement gaps. [Strict compilation](docs/storage.md#strict-compilation)
 
-Known limits include alternate keys across navigations, path-specific bindings, subtype-specific containment, some recursive complex types, service-defined collations, dynamic allowed values, and geographic operations. [Known limitations](TODO.md)
+Known limits include alternate keys across navigations, some complex or recursive navigation bindings, subtype-specific containment, some recursive complex types, service-defined collations, dynamic allowed values, and geographic operations. [Known limitations](TODO.md)
 
 ## Install
 

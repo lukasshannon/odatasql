@@ -12,7 +12,9 @@ from xml.etree.ElementTree import Element
 
 from odatasql.schema.namespaces import edm_child, edm_children
 from odatasql.sqlite.coverage import ColumnEvidence, feature_coverage
+from odatasql.sqlite.navigation.bindings import ResolvedBinding
 from odatasql.sqlite.navigation.containment import containment_scopes
+from odatasql.sqlite.navigation.path_constraints import enforce_path_bindings
 from odatasql.sqlite.navigation.relationships import (
     constrain_related_values,
     install_delete_reset,
@@ -1029,7 +1031,8 @@ def compile_model(
         )
         table.structural_paths.difference_update((SET_COLUMN, LOCAL_ID))
     constrain_inherited_key_values(model, tables)
-    bindings = direct_set_bindings(model, containers, relations)
+    resolved_bindings: list[ResolvedBinding] = []
+    bindings = direct_set_bindings(model, containers, relations, resolved_bindings)
     has_complex_navigations = any(
         declaration.tag.endswith("}ComplexType")
         and edm_child(declaration, "NavigationProperty") is not None
@@ -1123,10 +1126,21 @@ def compile_model(
         {loc.source_name: loc for loc in locations.values()},
     )
     singletons = build_singleton_tables(containers, tables, table_names)
+    binding_guards, binding_ddl, enforced_paths = enforce_path_bindings(
+        model,
+        resolved_bindings,
+        relationships,
+        tables,
+        bridges,
+        scope_mappings,
+        containers,
+        table_names,
+        [*scope_tables, *singletons],
+    )
     alternate_key_ddl, alternate_report = alternate_keys.install_alternate_keys(
         model, tables, alternate, table_names
     )
-    recursive_deletes = any(
+    recursive_deletes = bool(binding_guards) or any(
         table.requires_recursive_triggers for table in relationship_tables.values()
     )
     streams, media, missing_has_stream = media_storage(model, tables, table_names)
@@ -1136,6 +1150,7 @@ def compile_model(
         )
     auxiliary = [
         *scope_tables,
+        *binding_guards,
         *bridges,
         *collections,
         *singletons,
@@ -1153,7 +1168,7 @@ def compile_model(
         auxiliary,
         table_names,
         recursive_deletes=recursive_deletes,
-        supplemental_ddl=[*alternate_key_ddl, *choice_ddl],
+        supplemental_ddl=[*alternate_key_ddl, *choice_ddl, *binding_ddl],
         collection_mappings={entry["collection_table"]: entry for entry in structured},
         coverage_columns=coverage_columns,
     )
@@ -1202,6 +1217,28 @@ def compile_model(
     if projections:
         report["projected_properties"] = projections
     report["entity_containers"], report["shared_entity_set_keys"] = containers, shared
+    if enforced_paths:
+        report["path_binding_enforcement"] = enforced_paths
+    verified_paths = {(item["resource"], item["declared_path"]) for item in enforced_paths}
+    path_coverage: dict[tuple[str, str], dict] = {}
+    for binding in resolved_bindings:
+        if "/" not in binding.source.path and binding.destination is not None:
+            continue
+        key = binding.resource["declaration"], binding.declared_path
+        enforced = key in verified_paths
+        path_coverage[key] = {
+            "kind": "binding",
+            "target": "/".join(key),
+            "feature": "target_origin",
+            "value": binding.target_path,
+            "status": "sqlite_enforced" if enforced else "application_required",
+            "reason": (
+                "SQLite checks the most specific representable binding at commit."
+                if enforced
+                else "Apply this navigation binding when loading the related row."
+            ),
+            "targets": [],
+        }
     report["required_pragmas"] = {"foreign_keys": 1}
     if recursive_deletes:
         report["required_pragmas"]["recursive_triggers"] = 1
@@ -1343,7 +1380,9 @@ def compile_model(
             path: [{"object": name, "column": column} for name, column in dict.fromkeys(targets)]
             for path, targets in path_targets.items()
         }
-    report["coverage"] = feature_coverage(model, report, declaration_targets, coverage_columns)
+    report["coverage"] = feature_coverage(
+        model, report, declaration_targets, coverage_columns, path_coverage.values()
+    )
     if strict:
         require_strict_coverage(model, report)
     return sql, report

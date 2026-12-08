@@ -32,7 +32,7 @@
 
 ## Public service compatibility
 
-The [example index](examples/README.md) identifies live and offline models. OData Demo v2 now captures and compiles with its May 2007 EDM namespace. OData Demo v3 compiles with its declared variable SRIDs. The v4 endpoint uses the v3 spelling and retains a diagnostic. Keep the Northwind v4 floating-point key and the original TripPin navigation-binding cast diagnostics visible when testing compatibility decisions. Keep online probes outside the offline pytest suite.
+The [example index](examples/README.md) identifies live and offline models. OData Demo v2 now captures and compiles with its May 2007 EDM namespace. OData Demo v3 compiles with its declared variable SRIDs. The v4 endpoint uses the v3 spelling and retains a diagnostic. Keep the Northwind v4 floating-point key diagnostic and the offline TripPin navigation-binding cast regression. Keep online probes outside the offline pytest suite.
 
 ## After the V1 checkpoint
 
@@ -104,7 +104,8 @@ An earlier review aligned namespace resolution in capture and compilation. `odat
 
 - [x] **Entity-set-scoped identity.** Independent named sets can reuse keys across inheritance, owned collections, foreign keys, and link tables. Direct set bindings constrain which rows can be related.
 - [x] **Navigation binding paths.** Resolve source and target paths, check endpoint types, and expose canonical paths in the mapping report.
-- [ ] **Path-specific set enforcement.** Enforce the most specific matching binding for each stored row, including subtype and containment context. Extend the existing complex-navigation storage to partner paths crossing collection items or subtype casts.
+- [x] **Entity path set enforcement.** SQLite applies the most specific supported entity cast or containment path for bindings to named resources. Offline tests cover TripPin, overlapping set keys, subtype changes, and link tables.
+- [ ] **Remaining path-specific bindings.** Extend enforcement to complex-property casts, recursive paths, containment destinations, and inherited resource views that share an origin. Extend complex navigation partners across collection items and subtype casts.
 
 - [x] **Keyless singleton targets.** Store a loader-supplied local identity for OData 4.01 singleton and single-valued navigation targets without a declared key, including joined inheritance. Enforce the declared key requirement for entity sets. [CSDL keys](https://docs.oasis-open.org/odata/odata-csdl-xml/v4.01/os/odata-csdl-xml-v4.01-os.html#sec_Key)
 - [x] **Strict mode.** Compile with `--strict` to reject covered enforcement gaps and list each source declaration path and reason before publishing a recipe.

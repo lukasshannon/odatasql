@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from xml.etree.ElementTree import Element
 
@@ -165,6 +165,7 @@ def feature_coverage(
     report: MappingReport,
     declarations: Mapping[str, list[StorageTarget]],
     columns: Mapping[StorageTarget, ColumnEvidence],
+    navigation_bindings: Iterable[dict] = (),
 ) -> dict:
     """Build an additive coverage inventory from the parsed model and emitted storage rules."""
     features: list[dict] = []
@@ -375,6 +376,7 @@ def feature_coverage(
                 }
             )
     features.extend(annotation_features(model, report))
+    features.extend(navigation_bindings)
     features.sort(
         key=lambda entry: (
             entry["target"],
