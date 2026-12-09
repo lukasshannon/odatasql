@@ -16,10 +16,10 @@ Known limits include alternate keys across navigations, some complex or recursiv
 
 Use Python 3.12 or later with SQLite 3.38 or later. Check the SQLite version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 
-Install the tested public v1.2.1 wheel directly from GitHub.
+Install the tested public v1.2.1 wheel directly from GitHub. The URL pins the wheel's SHA-256 digest.
 
 ```sh
-python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.2.1/odatasql-1.2.1-py3-none-any.whl"
+python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.2.1/odatasql-1.2.1-py3-none-any.whl#sha256=d9affa46b185fe08730890d02e1053b771577d0268ac4e316c938fdbe4816ff2"
 ```
 
 ### Install from source
