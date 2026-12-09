@@ -1,5 +1,11 @@
 # Version history
 
+## 1.2.1
+
+Recipes now report per-feature coverage in `mapping.json` and `schema.html`. Compile with `--strict` to reject covered enforcement gaps. Errors identify each declaration path and why it cannot be enforced. [Strict compilation](storage.md#strict-compilation)
+
+SQLite enforces the most specific applicable navigation binding on supported entity and complex casts, including properties declared only on complex subtypes and paths through containment. It checks the named target set and declared referential fields, even when different sets contain the same entity key. [Navigation set bindings](storage.md#containment-and-navigation-paths)
+
 ## 1.2.0
 
 Full capture follows external metadata references, checks metadata routes advertised by the service or declared by an adapter, and records the results in `metadata-report.json`. The compiler verifies and uses captured XML references offline.
