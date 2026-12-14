@@ -114,7 +114,9 @@ def native_plan(
     """Resolve physical columns and keys once with the target's type selector."""
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript(sql)
-        tables = tables_from_layout(db, report, choose, delete_actions=dialect == "postgresql")
+        tables = tables_from_layout(
+            db, report, choose, delete_actions=dialect in ("postgresql", "mysql", "mariadb")
+        )
     for entity, spec in report["entities"].items():
         table = tables[spec["table"]]
         table["entity_type"] = entity
@@ -143,7 +145,7 @@ def native_plan(
             "Generated physical names. Original schemas, collations, indexes, triggers, defaults and permissions are unknown.",
             (
                 "Direct CASCADE, SET NULL and RESTRICT actions are retained. SET DEFAULT and trigger-based actions use NO ACTION. SQLite views and triggers are not translated."
-                if dialect == "postgresql"
+                if dialect in ("postgresql", "mysql", "mariadb")
                 else "Foreign keys use NO ACTION. SQLite triggers, views and application obligations are not translated."
             ),
             "Target database collation governs comparisons. Source snapshot isolation is unverified.",

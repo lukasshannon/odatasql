@@ -11,6 +11,7 @@ from pathlib import Path
 from odatasql._files import rename_directory
 from odatasql.capture.generic import capture_service
 from odatasql.capture.manifest import read_manifest
+from odatasql.engines.mysql.profile import MySQLProfile
 from odatasql.engines.native.artifacts import write_json
 from odatasql.engines.native.rows import records, stage
 from odatasql.engines.postgresql.profile import PostgreSQLProfile
@@ -123,7 +124,7 @@ def reconstruct(
 
         if target == "sqlite":
             if rows:
-                raise ValueError("Local rows require --dialect sqlserver, azure-sql or postgresql.")
+                raise ValueError("Local rows require a native SQL dialect.")
             sqlite_profile = SQLiteProfile(
                 assessment, report, (local / "schema.sql").read_bytes().decode()
             )
@@ -184,11 +185,13 @@ def reconstruct(
                 write_json(local / "data.sqlite.report.json", stats)
             rename_directory(local, out)
             return report
-        profile = (
-            PostgreSQLProfile(schema)
-            if target == "postgresql"
-            else SQLServerProfile(target, schema)
-        )
+        profile: PostgreSQLProfile | SQLServerProfile | MySQLProfile
+        if target == "postgresql":
+            profile = PostgreSQLProfile(schema)
+        elif target in ("mysql", "mariadb"):
+            profile = MySQLProfile(target, schema)
+        else:
+            profile = SQLServerProfile(target, schema)
         plan = profile.plan((local / "schema.sql").read_text("utf8"), report)
         native = work / "native"
         native.mkdir()

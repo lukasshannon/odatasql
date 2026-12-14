@@ -291,7 +291,12 @@ class Experiment:
 
 
 def replay(
-    cursor: Any, evidence: dict, *, sqlite: bool = False, postgresql: bool = False
+    cursor: Any,
+    evidence: dict,
+    *,
+    sqlite: bool = False,
+    postgresql: bool = False,
+    mysql: bool = False,
 ) -> list[dict]:
     """Replay predicates against actual target defaults, independently of data fidelity."""
     results = []
@@ -306,16 +311,20 @@ def replay(
                 if code == "timestamp"
                 else TESTS[code][2]
             )
+        if mysql:
+            predicate = (
+                "CAST('2020-01-01 00:00:00.0000001' AS DATETIME(6)) > CAST('2020-01-01 00:00:00' AS DATETIME(6))"
+                if code == "timestamp"
+                else TESTS[code][2]
+            )
         actual = None
         if predicate:
-            actual = bool(
-                cursor.execute(f"SELECT CASE WHEN {predicate} THEN 1 ELSE 0 END").fetchone()[0]
-            )
+            cursor.execute(f"SELECT CASE WHEN {predicate} THEN 1 ELSE 0 END")
+            actual = bool(cursor.fetchone()[0])
         results.append({"id": code, "source": item["result"], "target": actual})
     if evidence["nulls_first"] is not None:
-        first = cursor.execute(
-            "SELECT v FROM (SELECT NULL AS v UNION ALL SELECT 'x') AS t ORDER BY v ASC"
-        ).fetchone()[0]
+        cursor.execute("SELECT v FROM (SELECT NULL AS v UNION ALL SELECT 'x') AS t ORDER BY v ASC")
+        first = cursor.fetchone()[0]
         results.append(
             {"id": "nulls_first", "source": evidence["nulls_first"], "target": first is None}
         )

@@ -28,7 +28,10 @@ def main(command: str, argv: Sequence[str]) -> None:
         )
         parser.add_argument("--out", required=True, type=Path, help="new output directory")
         parser.add_argument("--engine", choices=ENGINES)
-        parser.add_argument("--dialect", choices=("sqlite", "sqlserver", "azure-sql", "postgresql"))
+        parser.add_argument(
+            "--dialect",
+            choices=("sqlite", "sqlserver", "azure-sql", "postgresql", "mysql", "mariadb"),
+        )
         parser.add_argument("--schema", default="odata", help="new native schema")
         parser.add_argument(
             "--reference", nargs=2, action="append", default=[], metavar=("URI", "FILE")
@@ -58,12 +61,12 @@ def main(command: str, argv: Sequence[str]) -> None:
         auth.add_argument(
             "--prompt-connection",
             action="store_true",
-            help="prompt for a PostgreSQL DSN or ODBC connection string",
+            help="prompt for a database URI, PostgreSQL DSN or ODBC connection string",
         )
         auth.add_argument(
             "--connection-stdin",
             action="store_true",
-            help="read a PostgreSQL DSN or ODBC connection string from a secure pipe",
+            help="read a database URI, PostgreSQL DSN or ODBC connection string from a secure pipe",
         )
         if command == "load":
             auth.add_argument(

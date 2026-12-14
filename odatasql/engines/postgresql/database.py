@@ -153,7 +153,8 @@ def verify(db: Any, profile: PostgreSQLProfile, plan: dict, directory: Path) -> 
     if issues:
         return result
     if evidence := plan["provenance"].get("behavior"):
-        result["behavior"] = replay(db, evidence, postgresql=True)
+        with db.cursor() as cursor:
+            result["behavior"] = replay(cursor, evidence, postgresql=True)
 
     def read_rows(name: str, columns: dict) -> Iterator[dict]:
         fields = [

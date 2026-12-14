@@ -44,6 +44,19 @@ odatasql detect capture --engine sqlserver --dialect postgresql
 
 Detection works offline. It ranks possible databases and frameworks separately, explains conflicting evidence and marks SQLite as a fallback when the source is unclear. Use `--engine` to override the source and `--dialect` to plan a target. Compilation and population still produce SQLite. Look for `provenance` in `mapping.json` and the population report, or **Engine provenance** in the schema documentation. [Scoring, CLI options and privacy](docs/detection.md)
 
+## MySQL and MariaDB snapshots
+
+Install from source. The base package can generate SQL offline. The optional MySQL driver supports both MySQL 8.4 and MariaDB 11.4.
+
+```sh
+python -m pip install ".[mysql]"
+odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect mysql --schema messages --out build/mysql
+odatasql load build/mysql --prompt-connection
+odatasql verify build/mysql --prompt-connection
+```
+
+For MariaDB, use `--dialect mariadb` and a new output directory. At the hidden prompt, enter a server URI with the matching scheme, such as `mariadb://user@localhost:3306`. The schema name selects a dedicated database. A failed import can leave empty tables because schema changes commit separately. [Types, credentials, disposable tests and recovery](docs/mysql.md)
+
 ## PostgreSQL snapshots
 
 Install from source for this feature. Generate PostgreSQL scripts offline with the base package. Install the optional driver to load and verify them.

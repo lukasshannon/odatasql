@@ -7,7 +7,7 @@ odatasql reconstruct examples/message-severity/metadata.edmx --reference Severit
 odatasql reconstruct --service-url https://example.org/odata/ --dialect sqlite --with-data --prompt-token --probe --out build/data
 ```
 
-The first command works offline. It writes `schema.sql`, `mapping.json`, the HTML and Markdown schema reports, and JSON and Markdown provenance. Run the SQL against an empty database. The second command uses the live service and produces `data.sqlite` and `data.sqlite.report.json`. The existing population limits apply, including closed, flat, keyed entity sets. Referenced schemas must be available for compilation. Local JSONL rows are available with the PostgreSQL and SQL Server profiles.
+The first command works offline. It writes `schema.sql`, `mapping.json`, the HTML and Markdown schema reports, and JSON and Markdown provenance. Run the SQL against an empty database. The second command uses the live service and produces `data.sqlite` and `data.sqlite.report.json`. The existing population limits apply, including closed, flat, keyed entity sets. Referenced schemas must be available for compilation. Local JSONL rows are available with the MySQL, MariaDB, PostgreSQL and SQL Server profiles.
 
 During population a temporary validated database supplies the final rows. Plan for disk space for both copies. Before publishing, the loader compares rows and SQLite storage classes in primary key order, checks counts, runs `foreign_key_check` and `integrity_check`, and records `snapshot_checks` in the report. This comparison covers the transfer from the staged database. It cannot establish isolation between live API pages.
 

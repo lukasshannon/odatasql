@@ -144,6 +144,23 @@ def test_postgres_probe_replay(service: Service) -> None:
     assert checks["decimal"]["target"] is True
 
 
+@pytest.mark.parametrize("dialect", ["mysql", "mariadb"])
+def test_innodb_probe_replay(service: Service, dialect: str) -> None:
+    from odatasql.engines.native.operations import database as native_database
+
+    connection = os.environ.get("ODATASQL_TEST_" + dialect.upper())
+    if not connection:
+        pytest.skip("requires disposable database server")
+    service.run(dialect=dialect, schema="sample_" + uuid.uuid4().hex, with_data=True)
+    result = native_database(service.path / "out", connection, load=True)
+    assert result["passed"]
+    checks = {r["id"]: r for r in result["behavior"]}
+    assert checks["nulls_first"]["target"] is True
+    assert checks["case"]["target"] is False
+    assert checks["trailing_space"]["target"] is False
+    assert checks["decimal"]["target"] is True
+
+
 def test_observations_and_sqlite_replay(service: Service) -> None:
     evidence = service.run(probe_errors=True)
     assert evidence["requests"] == 11
