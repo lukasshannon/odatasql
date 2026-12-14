@@ -229,6 +229,17 @@ def markdown(report: dict) -> str:
             lines.append(f"    {name} · {sample}")
         for check in behavior.get("verification", []):
             lines.append(f"    SQLite · {check['id']} · {check['status']}")
+    if profile := report.get("sqlite_profile"):
+        lines.extend(["", "### SQLite storage", "", *profile["limitations"], ""])
+        for table, fields in profile["columns"].items():
+            for column, spec in fields.items():
+                source = spec["source_store"]
+                types = ", ".join(source["types"]) or "unknown"
+                lines.append(
+                    f"    {table}.{column} · {types} ({source['status']}) → {spec['declared_type']} · {spec['affinity']} affinity · {spec['representation']} · {spec['collation'] or 'no text comparison'}"
+                )
+                if "fallback" in spec:
+                    lines.append("        " + spec["fallback"])
     return "\n".join(lines) + "\n"
 
 

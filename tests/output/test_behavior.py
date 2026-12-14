@@ -2,7 +2,9 @@
 
 import json
 import os
+import sqlite3
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
@@ -109,6 +111,22 @@ class Service:
 @pytest.fixture
 def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Service:
     return Service(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("budget,expected", [(3, False), (10, True)])
+def test_portable_collation_requires_consistent_evidence(
+    service: Service, budget: int, expected: bool
+) -> None:
+    service.run(dialect="sqlite", with_data=True, probe_budget=budget)
+    with closing(sqlite3.connect(service.path / "out/data.sqlite")) as db:
+        assert db.execute("SELECT Label='PRIVATE-SOURCE-TEXT' FROM Item").fetchone() == (
+            int(expected),
+        )
+        assert db.execute("SELECT 'É'='é' COLLATE NOCASE").fetchone() == (0,)
+        assert db.execute("SELECT sum(attempts) FROM __odatasql_probes").fetchone() == (budget,)
+        assert db.execute(
+            "SELECT collation_name FROM __odatasql_columns WHERE column_name='Label'"
+        ).fetchone() == ("NOCASE" if expected else "BINARY",)
 
 
 def test_observations_and_sqlite_replay(service: Service) -> None:

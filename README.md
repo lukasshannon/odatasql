@@ -61,6 +61,17 @@ odatasql verify build/native --prompt-connection
 
 Loading verifies the table structure and extracted values before committing. [Native types, supported models, lossless fallbacks, disposable Docker tests and limitations](docs/sqlserver.md)
 
+## SQLite snapshots with source provenance
+
+```sh
+odatasql reconstruct examples/catalog-v4/metadata.edmx --dialect sqlite --out build/catalog
+odatasql reconstruct capture --dialect sqlite --with-data --prompt-token --out build/snapshot
+```
+
+The first command generates a portable schema and reports. The second also produces `data.sqlite` from a completed capture and the live service. Inspect `provenance.md`, or query `__odatasql_columns` for the source type, SQLite declaration, affinity and comparison rule. The actual metadata table names are in `mapping.json` under `provenance.sqlite_profile.metadata_tables`. Reconstruction also uses this profile when detection selects SQLite.
+
+Safe character and integer declarations can retain their source names. Exact decimals and precise timestamps use text. The legacy `compile`, `populate` and `fetch` workflows retain their existing SQLite layouts. See [SQLite fidelity and browser usage](docs/sqlite-profile.md) for constraints, original key values, comparison limits and examples.
+
 ## Optional behavioral probes
 
 ```sh

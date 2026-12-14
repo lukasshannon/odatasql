@@ -10,6 +10,7 @@ from functools import cached_property
 from itertools import chain, pairwise
 from xml.etree.ElementTree import Element
 
+from odatasql.engines.sqlite import SQLiteProfile
 from odatasql.provenance.source import source_report
 from odatasql.schema.namespaces import edm_child, edm_children
 from odatasql.sqlite.coverage import ColumnEvidence, feature_coverage
@@ -821,6 +822,7 @@ def render_schema(
     identifiers: SqlNames,
     *,
     recursive_deletes: bool,
+    profile: SQLiteProfile | None,
     supplemental_ddl: Sequence[str],
     collection_mappings: Mapping[str, dict],
     coverage_columns: dict[StorageTarget, ColumnEvidence],
@@ -843,6 +845,7 @@ def render_schema(
     triggers = [trigger for table in all_tables for trigger in table.triggers]
     for entity, table in [*tables.items(), *((None, b) for b in bridges)]:
         fields = []
+        descriptors = []
         properties = {}
         collection = collection_mappings.get(table.name)
         for name, prop in table.props.items():
@@ -872,7 +875,10 @@ def render_schema(
                 descriptor.checks[-len(checks) :] = [
                     f"({q(guard)} = 0 OR {check})" for check in checks
                 ]
-            fields.append(descriptor.definition(include_default=guard is None))
+            if profile:
+                descriptors.append((descriptor, prop, guard is None))
+            else:
+                fields.append(descriptor.definition(include_default=guard is None))
             coverage_columns[table.name, physical] = ColumnEvidence(
                 required=descriptor.required,
                 conditional_required=physical in table.required_when_present,
@@ -936,13 +942,18 @@ def render_schema(
             }
             if notes:
                 collection["column_notes"] = notes
+        strict_table = True
+        if profile:
+            fields, strict_table = profile.declarations(
+                table.name, descriptors, generated=bool(table.comparison_columns)
+            )
         fields.extend(table.comparison_columns.values())
         fields.append(f"PRIMARY KEY ({names([table.column_names.get(k, k) for k in table.key])})")
         fields.extend(table.constraints)
         ddl.append(
             f"CREATE TABLE {q(table.name)} (\n    "
             + ",\n    ".join(fields)
-            + "\n) STRICT, WITHOUT ROWID;"
+            + ("\n) STRICT, WITHOUT ROWID;" if strict_table else "\n) WITHOUT ROWID;")
         )
         if entity:
             entities[entity] = {
@@ -1017,6 +1028,7 @@ def compile_model(
     open_properties: Iterable[tuple[str, str, str]] = (),
     choices: dict | None = None,
     strict: bool = False,
+    profile: SQLiteProfile | None = None,
 ) -> tuple[str, MappingReport]:
     """Compile a resolved model into verified SQLite DDL and its logical-to-physical mapping."""
     for owner, declaration in model.elements.items():
@@ -1219,6 +1231,7 @@ def compile_model(
         auxiliary,
         table_names,
         recursive_deletes=recursive_deletes,
+        profile=profile,
         supplemental_ddl=[*alternate_key_ddl, *choice_ddl, *binding_ddl],
         collection_mappings={entry["collection_table"]: entry for entry in structured},
         coverage_columns=coverage_columns,

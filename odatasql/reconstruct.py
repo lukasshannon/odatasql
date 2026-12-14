@@ -11,6 +11,7 @@ from pathlib import Path
 from odatasql._files import rename_directory
 from odatasql.capture.generic import capture_service
 from odatasql.capture.manifest import read_manifest
+from odatasql.engines.sqlite import SQLiteProfile, transfer
 from odatasql.engines.sqlserver.profile import SQLServerProfile
 from odatasql.engines.sqlserver.rows import records, stage
 from odatasql.engines.sqlserver.scripts import write_json, write_scripts
@@ -20,7 +21,7 @@ from odatasql.population_reporting import PopulationMetrics
 from odatasql.provenance.behavior import Experiment, sqlite_replay
 from odatasql.provenance.detection import detect, markdown
 from odatasql.provenance.evidence import capture_evidence
-from odatasql.sqlite.recipe import compile_recipe, publish, read_model
+from odatasql.sqlite.recipe import compile_recipe, read_model
 
 
 def reconstruct(
@@ -122,6 +123,9 @@ def reconstruct(
         if target == "sqlite":
             if rows:
                 raise ValueError("Local rows require --dialect sqlserver or azure-sql.")
+            sqlite_profile = SQLiteProfile(
+                assessment, report, (local / "schema.sql").read_bytes().decode()
+            )
             if with_data:
                 populate(
                     metadata,
@@ -132,31 +136,51 @@ def reconstruct(
                     max_requests=max_requests,
                     page_size=page_size,
                     observe_row=experiment.observe if experiment else None,
+                    _profile=sqlite_profile,
+                    references_from_files=references,
                 )
+            stats = json.loads((work / "data.sqlite.report.json").read_bytes()) if with_data else {}
+            traffic = set(stats.get("signals", []))
             if experiment:
-                stats = (
-                    json.loads((work / "data.sqlite.report.json").read_bytes()) if with_data else {}
-                )
-                assessment = observe(
-                    experiment, stats.get("request_count", 0), set(stats.get("signals", []))
-                )
+                assessment = observe(experiment, stats.get("request_count", 0), traffic)
                 behavior = assessment["behavior"]
                 behavior["verification"] = sqlite_replay(behavior)
-                report["provenance"] = assessment
-                snapshot = read_model(metadata, None, references)
-                if any(report["input_sha256"][k] != v for k, v in snapshot.hashes.items()):
-                    raise ValueError("Model changed during reconstruction.")
-                publish(
-                    local,
-                    (local / "schema.sql").read_bytes().decode(),
-                    report,
-                    model=snapshot.model,
+            elif with_data:
+                assessment = detect(
+                    report["source"],
+                    capture=signals,
+                    population=traffic,
+                    engine=engine,
+                    dialect="sqlite",
                 )
-                write_json(local / "provenance.json", assessment)
-                (local / "provenance.md").write_text(markdown(assessment), encoding="utf8")
+            sqlite_profile.configure(assessment, report)
+            enriched = compile_recipe(
+                metadata,
+                local,
+                references_from_files=references,
+                engine=engine,
+                profile=sqlite_profile,
+            )
+            if report["input_sha256"] != enriched["input_sha256"]:
+                raise ValueError("Model changed during reconstruction.")
+            report = enriched
+            write_json(local / "provenance.json", assessment)
+            (local / "provenance.md").write_bytes(markdown(assessment).encode())
             if with_data:
-                for name in ("data.sqlite", "data.sqlite.report.json"):
-                    (work / name).rename(local / name)
+                transfer(
+                    work / "data.sqlite",
+                    local / "data.sqlite",
+                    (local / "schema.sql").read_bytes().decode(),
+                    stats["loaded_sets"],
+                    sqlite_profile,
+                )
+                stats["provenance"] = assessment
+                stats["snapshot_checks"] = {
+                    "values": "passed",
+                    "foreign_keys": "passed",
+                    "integrity": "passed",
+                }
+                write_json(local / "data.sqlite.report.json", stats)
             rename_directory(local, out)
             return report
         profile = SQLServerProfile(target, schema)

@@ -28,6 +28,7 @@ from odatasql.capture.generic import inventory, service_root
 from odatasql.capture.json_input import decode_capture_json
 from odatasql.capture.manifest import CHOICE_FILE, METADATA_FILE, metadata_source, read_manifest
 from odatasql.edm import PRIMITIVES, Binary, Spatial, Stream
+from odatasql.engines.sqlite import SQLiteProfile
 from odatasql.http import (
     MAX_RETRY_WAIT,
     RequestBudgetExceeded,
@@ -837,6 +838,7 @@ def load_set(
     row_errors: list[dict],
     skipped_rows: Counter[str],
     on_row_error: str,
+    profile: SQLiteProfile | None = None,
 ) -> int:
     """Load a set atomically inside the outer transaction."""
     db.execute("SAVEPOINT population_set")
@@ -855,6 +857,8 @@ def load_set(
                 inferred = {**empty, **references.get(key, {})}
                 values = encoded_record(entity, row, inferred, legacy=legacy)
                 write_record(db, table, values)
+                if profile:
+                    profile.save_original(db, table, row, values)
             except sqlite3.IntegrityError as exc:
                 kind, columns = sqlite_issue(exc, table, values)
             except (ValueError, KeyError, TypeError, OverflowError):
@@ -1121,6 +1125,8 @@ def populate(
     report_service_errors: bool = False,
     progress: ProgressCallback | None = None,
     observe_row: Callable[[str, dict], None] | None = None,
+    _profile: SQLiteProfile | None = None,
+    references_from_files: Sequence[Sequence[str]] = (),
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     repair_missing_references: bool = False,
@@ -1194,7 +1200,12 @@ def populate(
     }
     with tempfile.TemporaryDirectory(dir=out.parent) as work, ExitStack() as resume_scope:
         staging = Path(work)
-        recipe = compile_recipe(capture, staging / "recipe", metadata_uri=uri)
+        recipe = compile_recipe(
+            capture,
+            staging / "recipe",
+            metadata_uri=uri,
+            references_from_files=references_from_files,
+        )
         sets = flat_records(recipe, selected)
         fallback = unresolved if on_error == "skip" or include or exclude else None
         excluded = {entry["name"] for entry in skipped}
@@ -1261,6 +1272,9 @@ def populate(
             checkpoint = PopulationCheckpoint(db, signature, sql) if signature is not None else None
             if checkpoint is None:
                 db.executescript(sql)
+                if _profile:
+                    for table in _profile.spellings:
+                        db.execute(_profile.original_ddl(table, staging=True))
             for setting, value in recipe["required_pragmas"].items():
                 db.execute(
                     f"PRAGMA {setting} = {0 if checkpoint and setting == 'foreign_keys' else value}"
@@ -1386,6 +1400,7 @@ def populate(
                                 row_errors=row_errors,
                                 skipped_rows=skipped_rows,
                                 on_row_error=on_row_error,
+                                profile=_profile,
                             )
                     except (RequestFailure, sqlite3.Error, ValueError, TypeError) as exc:
                         failure = report_failure(exc)

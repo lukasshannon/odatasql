@@ -12,6 +12,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from odatasql.engines.sqlite import SQLiteProfile
 from odatasql.http import join_service_url
 from odatasql.provenance.detection import sqlite_assessment
 from odatasql.provenance.evidence import capture_evidence
@@ -60,6 +61,9 @@ def publish(out: Path, sql: str, report: MappingReport, *, model: Model | None =
         with closing(sqlite3.connect(":memory:")) as db:
             db.row_factory = sqlite3.Row
             db.executescript(sql)
+            if "sqlite_profile" in report.get("provenance", {}):
+                if db.execute("PRAGMA foreign_key_check").fetchone():
+                    raise ValueError("Invalid SQLite profile references.")
             (staging / "schema.md").write_bytes(markdown_diagram(db, report).encode("utf-8"))
             (staging / "schema.html").write_bytes(schema_html(db, model, report).encode("utf-8"))
         try:
@@ -147,6 +151,7 @@ def compile_recipe(
     open_properties: Sequence[tuple[str, str, str]] = (),
     strict: bool = False,
     engine: str | None = None,
+    profile: SQLiteProfile | None = None,
 ) -> MappingReport:
     """Compile a local document or verified capture and publish all four recipe files."""
     directory = metadata.is_dir()
@@ -178,7 +183,12 @@ def compile_recipe(
             raise
         raise ValueError(f"While reconciling {index} with the metadata: {exc}") from exc
     sql, report = compile_model(
-        model, relations, open_properties=open_properties, choices=choices, strict=strict
+        model,
+        relations,
+        open_properties=open_properties,
+        choices=choices,
+        strict=strict,
+        profile=profile,
     )
     # Capture inventories cover only the service's entry EDMX, even when the
     # caller supplies additional referenced documents during offline compilation.
@@ -193,6 +203,8 @@ def compile_recipe(
         report["source"], capture=capture_evidence(manifest), engine=engine
     )
     report["input_sha256"] = inputs
+    if profile:
+        sql = profile.finish(sql, report)
     report["schema_sql_sha256"] = hashlib.sha256(sql.encode("utf-8")).hexdigest()
     publish(out, sql, report, model=model)
     return report
