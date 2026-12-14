@@ -16,6 +16,10 @@ Use a new directory per snapshot. Open `schema.html` for the table list, types, 
 
 By default `reconstruct` follows the [selected source engine](detection.md). Use `--engine` to override detection and `--dialect` to independently select `sqlserver`, `azure-sql` or `sqlite`. Other detected engines require an explicit supported dialect. SQLite is the fallback for inconclusive evidence. The target is chosen before downloading records. The final assessment can reflect additional traffic without changing the chosen target. Existing `compile`, `populate` and `fetch` remain SQLite commands.
 
+## Optional comparison checks
+
+See [behavioral probes](behavior.md) to record evidence from the service and replay comparisons on the destination. Differences are advisory and independent of snapshot integrity.
+
 ## Read data
 
 Use a completed capture or give a service root directly. A direct URL runs a metadata check first. For referenced schemas, use an existing full capture or repeat `--reference URI FILE` with local schema files.

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from odatasql import edm
+from odatasql.provenance.behavior import replay
 
 from .profile import SQLServerProfile, quote
 from .values import TEMPORAL
@@ -185,6 +186,9 @@ def verify(cursor: Any, plan: dict, directory: Path) -> dict:
     }
     if issues:
         return result
+    if evidence := plan["provenance"].get("behavior"):
+        result["behavior"] = replay(cursor, evidence)
+        result["unverified"][1] = "Behavior beyond tested literals and database defaults"
     with closing(sqlite3.connect("")) as db:
         db.execute("CREATE TABLE expected(t TEXT,k TEXT,v TEXT,PRIMARY KEY(t,k)) WITHOUT ROWID")
         with (directory / "values.jsonl").open(encoding="utf8") as data:

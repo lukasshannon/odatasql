@@ -120,9 +120,12 @@ def records(
                         raise ValueError(f"{name}: invalid relationship key.") from None
                     seen.add(key)
                     values.update(references.get(table, {}).get(key, {}))
+                if metrics.observe_row:
+                    metrics.observe_row(name, row)
                 yield table, row, values
             if table in observed and seen != observed[table]:
                 raise ValueError(f"{name}: entity keys changed during extraction.")
+    report["requests_used"] = http.requests
     report["unresolved_relationships"] = unresolved
 
 

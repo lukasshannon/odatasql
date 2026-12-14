@@ -61,6 +61,16 @@ odatasql verify build/native --prompt-connection
 
 Loading verifies the table structure and extracted values before committing. [Native types, supported models, lossless fallbacks, disposable Docker tests and limitations](docs/sqlserver.md)
 
+## Optional behavioral probes
+
+```sh
+odatasql reconstruct capture --dialect sqlserver --probe --probe-budget 12 --prompt-token --out build/observed
+```
+
+Use this only on a service you are authorized to query. Add `--with-data` to load rows into the recipe before probing. Probes use serial GETs with a one-second minimum delay. Each attempt, including retries, consumes both the probe budget (default 12) and the remaining `--max-requests` allowance. Add `--probe-errors` only with explicit permission for an intentionally invalid field selection, which may appear in server logs. Without `--probe`, reconstruction makes no behavioral requests. The separate `populate --probe` still checks set readability.
+
+See `provenance.md` and `mapping.json` under `provenance.behavior` for control outcomes, case, accent, whitespace and ordering comparisons, numeric and timestamp precision, anonymous format summaries and skipped checks. Native `load` and `verify` replay comparisons and report differences in `verification.json` and `verification.md`. SQLite checks its built-in defaults during reconstruction. These observations describe the service and target defaults. They cannot prove the source engine or individual column collations. [Probe fields, safety and interpretation](docs/behavior.md)
+
 ## Quick start
 
 Replace the URL with your OData service root. You can also pass its `$metadata` URL.

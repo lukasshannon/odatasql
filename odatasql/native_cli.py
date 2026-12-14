@@ -13,6 +13,13 @@ from .provenance.rules import ENGINES
 from .reconstruct import reconstruct
 
 
+def show_differences(checks: list[dict]) -> None:
+    """Distinguish advisory comparison results from the structural and data checks."""
+    differences = [item["id"] for item in checks if item["status"] == "different"]
+    if differences:
+        print("Behavior differs for " + ", ".join(differences) + ".")
+
+
 def main(command: str, argv: Sequence[str]) -> None:
     """Read options and secrets, forwarding work to the library."""
     parser = argparse.ArgumentParser(prog=f"odatasql {command}")
@@ -33,6 +40,18 @@ def main(command: str, argv: Sequence[str]) -> None:
         parser.add_argument("--delay", type=float, default=1)
         parser.add_argument("--max-requests", type=int, default=10000)
         parser.add_argument("--page-size", type=int)
+        parser.add_argument("--probe", action="store_true", help="check read-only service behavior")
+        parser.add_argument(
+            "--probe-errors",
+            action="store_true",
+            help="also request an unknown field on an authorized service",
+        )
+        parser.add_argument(
+            "--probe-budget",
+            type=int,
+            default=12,
+            help="maximum additional attempts including retries",
+        )
         add_request_arguments(parser)
     else:
         parser.add_argument("directory", type=Path, help="trusted native recipe directory")
@@ -63,6 +82,9 @@ def main(command: str, argv: Sequence[str]) -> None:
                 args.metadata,
                 args.out,
                 engine=args.engine,
+                probe=args.probe,
+                probe_errors=args.probe_errors,
+                probe_budget=args.probe_budget,
                 dialect=args.dialect,
                 schema=args.schema,
                 rows=args.rows,
@@ -75,8 +97,14 @@ def main(command: str, argv: Sequence[str]) -> None:
                 references=tuple(map(tuple, args.reference)),
             )
             print(f"Generated {report['provenance']['target_dialect']} recipe in {args.out}")
+            if evidence := report["provenance"].get("behavior"):
+                print(
+                    f"Probe requests used {evidence['requests']} of {evidence['budget']}. See provenance.md."
+                )
+                show_differences(evidence.get("verification", []))
         elif command == "load" and args.test_container:
             result = trial(args.directory, accept_eula=args.accept_eula)
+            show_differences(result.get("behavior", []))
             if not result["passed"]:
                 parser.exit(1, "Verification failed. See verification.json.\n")
             print("Verification passed. Removed the temporary SQL Server instance.")
@@ -89,6 +117,7 @@ def main(command: str, argv: Sequence[str]) -> None:
             if not connection:
                 raise ValueError("A connection string is required.")
             result = database(args.directory, connection, load=command == "load")
+            show_differences(result.get("behavior", []))
             if not result["passed"]:
                 parser.exit(1, "Verification failed. See verification.json.\n")
             print("Verification passed. See verification.json.")

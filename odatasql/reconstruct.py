@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -12,13 +13,14 @@ from odatasql.capture.generic import capture_service
 from odatasql.capture.manifest import read_manifest
 from odatasql.engines.sqlserver.profile import SQLServerProfile
 from odatasql.engines.sqlserver.rows import records, stage
-from odatasql.engines.sqlserver.scripts import write_scripts
+from odatasql.engines.sqlserver.scripts import write_json, write_scripts
 from odatasql.http import RequestOptions
 from odatasql.populate import populate
 from odatasql.population_reporting import PopulationMetrics
-from odatasql.provenance.detection import detect
+from odatasql.provenance.behavior import Experiment, sqlite_replay
+from odatasql.provenance.detection import detect, markdown
 from odatasql.provenance.evidence import capture_evidence
-from odatasql.sqlite.recipe import compile_recipe, read_model
+from odatasql.sqlite.recipe import compile_recipe, publish, read_model
 
 
 def reconstruct(
@@ -35,9 +37,25 @@ def reconstruct(
     delay: float = 1,
     max_requests: int = 10000,
     page_size: int | None = None,
+    probe: bool = False,
+    probe_errors: bool = False,
+    probe_budget: int = 12,
     references: tuple[tuple[str, str], ...] = (),
 ) -> dict:
     """Publish a new snapshot atomically. Native generation needs no driver or server."""
+    if probe_errors and not probe:
+        raise ValueError("--probe-errors also requires --probe.")
+    if probe_budget < 0:
+        raise ValueError("Probe budget must be nonnegative.")
+    if probe and (rows or (metadata and metadata.is_file() and not service_url)):
+        raise ValueError(
+            "Behavioral probes require a capture or --service-url and cannot use local rows."
+        )
+    if probe and any(
+        k.lower() in {"x-http-method", "x-http-method-override", "x-method-override"}
+        for k in options.headers
+    ):
+        raise ValueError("Method override headers are not allowed for behavioral probes.")
     if out.exists() or out.is_symlink():
         raise ValueError("Choose a new output directory.")
     if rows and (with_data or service_url):
@@ -73,19 +91,72 @@ def reconstruct(
         ]
         assessment = detect(report["source"], capture=signals, engine=engine, dialect=dialect)
         target = assessment["target_dialect"]
+        experiment = Experiment(report) if probe else None
+        legacy = any(
+            "schemas.microsoft.com/ado/" in item["edm_namespace"]
+            for item in report["source"]["documents"][0]["schemas"]
+        )
+
+        def observe(active: Experiment, used: int, traffic: set[str]) -> dict:
+            evidence = active.run(
+                metadata,
+                service_url,
+                options,
+                delay,
+                max(0, max_requests - used),
+                probe_budget,
+                probe_errors,
+                legacy,
+            )
+            result = detect(
+                report["source"],
+                capture=signals,
+                population=traffic,
+                probes=evidence["signals"],
+                engine=engine,
+                dialect=target,
+            )
+            result["behavior"] = evidence
+            return result
+
         if target == "sqlite":
             if rows:
                 raise ValueError("Local rows require --dialect sqlserver or azure-sql.")
             if with_data:
                 populate(
                     metadata,
-                    local / "data.sqlite",
+                    work / "data.sqlite",
                     service_url=service_url,
                     request_options=options,
                     delay=delay,
                     max_requests=max_requests,
                     page_size=page_size,
+                    observe_row=experiment.observe if experiment else None,
                 )
+            if experiment:
+                stats = (
+                    json.loads((work / "data.sqlite.report.json").read_bytes()) if with_data else {}
+                )
+                assessment = observe(
+                    experiment, stats.get("request_count", 0), set(stats.get("signals", []))
+                )
+                behavior = assessment["behavior"]
+                behavior["verification"] = sqlite_replay(behavior)
+                report["provenance"] = assessment
+                snapshot = read_model(metadata, None, references)
+                if any(report["input_sha256"][k] != v for k, v in snapshot.hashes.items()):
+                    raise ValueError("Model changed during reconstruction.")
+                publish(
+                    local,
+                    (local / "schema.sql").read_bytes().decode(),
+                    report,
+                    model=snapshot.model,
+                )
+                write_json(local / "provenance.json", assessment)
+                (local / "provenance.md").write_text(markdown(assessment), encoding="utf8")
+            if with_data:
+                for name in ("data.sqlite", "data.sqlite.report.json"):
+                    (work / name).rename(local / name)
             rename_directory(local, out)
             return report
         profile = SQLServerProfile(target, schema)
@@ -95,15 +166,13 @@ def reconstruct(
         plan["unresolved_relationships"] = []
         plan["with_data"] = with_data or rows is not None
         with closing(sqlite3.connect(work / "sort.sqlite")) as db:
+            metrics = PopulationMetrics(options, False)
+            if experiment:
+                metrics.observe_row = experiment.observe
             if plan["with_data"]:
                 snapshot = read_model(metadata, None, references)
                 if any(report["input_sha256"][k] != v for k, v in snapshot.hashes.items()):
                     raise ValueError("Model changed during reconstruction.")
-                legacy = any(
-                    "schemas.microsoft.com/ado/" in item["edm_namespace"]
-                    for item in report["source"]["documents"][0]["schemas"]
-                )
-                metrics = PopulationMetrics(options, False)
                 stream = records(
                     metadata,
                     report,
@@ -119,6 +188,9 @@ def reconstruct(
                 with closing(stream):
                     stage(db, snapshot.model, plan, report, stream, legacy)
                 plan["unresolved_relationships"] = report.get("unresolved_relationships", [])
+            if experiment:
+                assessment = observe(experiment, report.get("requests_used", 0), metrics.signals)
+            elif plan["with_data"]:
                 assessment = detect(
                     report["source"],
                     capture=capture_evidence(snapshot.manifest),

@@ -88,6 +88,12 @@ def database(directory: Path, connection: str, *, load: bool = False) -> dict:
         for key in ("mismatches", "equivalent_spelling"):
             for column, count in item[key].items():
                 lines.append(f"        {column} · {key} {count}")
+    if "behavior" in result:
+        lines.extend(["", "## Behavioral comparisons (advisory)", ""])
+        for check in result["behavior"]:
+            lines.append(
+                f"    {check['id']} · {check['status']} · service {check['source']} · target {check['target']}"
+            )
     lines.extend(["", "## Unverified", "", *result["unverified"], ""])
     (directory / "verification.md").write_bytes("\n".join(lines).encode())
     return result

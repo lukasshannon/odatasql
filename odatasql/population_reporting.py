@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
@@ -114,6 +114,7 @@ class PopulationMetrics:
         self.report_service_errors = report_service_errors
         self.service_errors: list[dict] = []
         self.signals: set[str] = set()
+        self.observe_row: Callable[[str, dict], None] | None = None
         self.total = Durations()
         self.sets: dict[str, Durations] = {}
         self.current: tuple[str, str] | None = None

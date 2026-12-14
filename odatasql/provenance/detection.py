@@ -105,6 +105,7 @@ def detect(
     *,
     capture: Iterable[str] = (),
     population: Iterable[str] = (),
+    probes: Iterable[str] = (),
     engine: str | None = None,
     dialect: str | None = None,
 ) -> dict:
@@ -113,7 +114,11 @@ def detect(
         if value is not None and value not in ENGINES:
             raise ValueError("Unsupported engine or dialect")
     signals = set(metadata_evidence(source))
-    for channel, observations in (("capture", capture), ("population", population)):
+    for channel, observations in (
+        ("capture", capture),
+        ("population", population),
+        ("probe", probes),
+    ):
         signals.update((signal, channel) for signal in known_signals(list(observations)))
     facts = []
     for code, where in sorted(signals):
@@ -205,6 +210,25 @@ def markdown(report: dict) -> str:
         lines.extend(["", "### Observations", ""])
         for fact in report["evidence"]:
             lines.append(f"- {fact['id']} (+{fact['weight']}) · {fact['reason']}")
+    if behavior := report.get("behavior"):
+        lines.extend(
+            [
+                "",
+                "### Behavioral probes",
+                "",
+                behavior["scope"],
+                f"Attempts {behavior['requests']} of {behavior['budget']}.",
+            ]
+        )
+        for probe in behavior["probes"]:
+            detail = probe.get("reason", probe.get("result", ""))
+            lines.append(
+                f"    {probe['set']} · {probe['id']} · {probe['description']} · {probe['outcome']} {detail} · attempts {probe['requests']}"
+            )
+        for name, sample in behavior["samples"].items():
+            lines.append(f"    {name} · {sample}")
+        for check in behavior.get("verification", []):
+            lines.append(f"    SQLite · {check['id']} · {check['status']}")
     return "\n".join(lines) + "\n"
 
 

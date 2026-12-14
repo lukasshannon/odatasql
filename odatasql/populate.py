@@ -846,6 +846,8 @@ def load_set(
         seen = set()
         url, table = base + quote(name, safe=""), entity["table"]
         for page, index, row in paging.rows(http, url, page_limit, name, entity, legacy=legacy):
+            if http.metrics.observe_row:
+                http.metrics.observe_row(name, row)
             values: dict[str, object] = {}
             try:
                 key = identity(entity, row, legacy=legacy)
@@ -1118,6 +1120,7 @@ def populate(
     on_row_error: str = "skip-set",
     report_service_errors: bool = False,
     progress: ProgressCallback | None = None,
+    observe_row: Callable[[str, dict], None] | None = None,
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     repair_missing_references: bool = False,
@@ -1172,6 +1175,7 @@ def populate(
     )
     validate_transport(uri, options, delay, max_requests)
     metrics = PopulationMetrics(options, report_service_errors)
+    metrics.observe_row = observe_row
     selected, skipped = select_sets(schema, include, exclude, queries)
     legacy = any(
         (item.get("namespace") or "").startswith("http://schemas.microsoft.com/ado/")
