@@ -24,6 +24,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         ),
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    commands.add_parser(
+        "detect", help="Rank source engines from local metadata and captured evidence."
+    )
     commands.add_parser("capture", help="Download metadata and survey an OData service.")
     commands.add_parser(
         "inspect", help="List types, entity sets and declarations in local metadata."
@@ -39,7 +42,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.print_help()
         return
     command = parser.parse_args(args[:1]).command
-    if command == "capture":
+    if command == "detect":
+        from .provenance.cli import main as detect
+
+        detect(args[1:])
+    elif command == "capture":
         from .capture.generic import main as capture
 
         capture(args[1:], prog="odatasql capture")

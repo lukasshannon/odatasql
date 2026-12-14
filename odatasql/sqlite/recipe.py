@@ -9,9 +9,12 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 from odatasql.http import join_service_url
+from odatasql.provenance.detection import sqlite_assessment
+from odatasql.provenance.evidence import capture_evidence
 from odatasql.sqlite.render.diagram import markdown_diagram
 from odatasql.sqlite.render.html_view import schema_html
 
@@ -84,29 +87,23 @@ def publish(out: Path, sql: str, report: MappingReport, *, model: Model | None =
             workspace.cleanup()
 
 
-def compile_recipe(
-    metadata: Path,
-    out: Path,
-    *,
-    relationships: Path | None = None,
-    metadata_uri: str | None = None,
-    references_from_files: Sequence[Sequence[str]] = (),
-    open_properties: Sequence[tuple[str, str, str]] = (),
-    strict: bool = False,
-) -> MappingReport:
-    """Compile a local document or verified capture and publish all four recipe files."""
+@dataclass(frozen=True)
+class ModelInputs:
+    """One verified snapshot shared by offline detection and compilation."""
+
+    model: Model
+    manifest: dict | None
+    status: str | None
+    hashes: dict[str, str | dict[str, str]]
+    uri: str
+
+
+def read_model(
+    metadata: Path, metadata_uri: str | None, references_from_files: Sequence[Sequence[str]]
+) -> ModelInputs:
+    """Verify offline inputs and resolve exactly the same documents for detection and compilation."""
     directory = metadata.is_dir()
     path = metadata / METADATA_FILE if directory else metadata
-    index = relationships or path.with_name("relationships.json")
-    out = out.resolve()
-    sources = [path, *(Path(filename) for _, filename in references_from_files)]
-    if relationships or index.exists():
-        sources.append(index)
-    if directory:
-        sources.extend(metadata / name for name in ("manifest.json", CHOICE_FILE))
-    for source_path in sources:
-        if source_path.resolve().is_relative_to(out):
-            raise ValueError(f"Recipe directory {out} would replace input {source_path}")
     manifest = read_manifest(metadata) if directory else None
     content = path.read_bytes()
     digest = hashlib.sha256(content).hexdigest()
@@ -137,6 +134,35 @@ def compile_recipe(
         inputs["references"] = {
             uri: hashlib.sha256(raw).hexdigest() for uri, raw in sorted(used_references.items())
         }
+    return ModelInputs(model, manifest, status, inputs, metadata_uri)
+
+
+def compile_recipe(
+    metadata: Path,
+    out: Path,
+    *,
+    relationships: Path | None = None,
+    metadata_uri: str | None = None,
+    references_from_files: Sequence[Sequence[str]] = (),
+    open_properties: Sequence[tuple[str, str, str]] = (),
+    strict: bool = False,
+    engine: str | None = None,
+) -> MappingReport:
+    """Compile a local document or verified capture and publish all four recipe files."""
+    directory = metadata.is_dir()
+    path = metadata / METADATA_FILE if directory else metadata
+    index = relationships or path.with_name("relationships.json")
+    out = out.resolve()
+    sources = [path, *(Path(filename) for _, filename in references_from_files)]
+    if relationships or index.exists():
+        sources.append(index)
+    if directory:
+        sources.extend(metadata / name for name in ("manifest.json", CHOICE_FILE))
+    for source_path in sources:
+        if source_path.resolve().is_relative_to(out):
+            raise ValueError(f"Recipe directory {out} would replace input {source_path}")
+    snapshot = read_model(metadata, metadata_uri, references_from_files)
+    model, manifest, inputs = snapshot.model, snapshot.manifest, snapshot.hashes.copy()
     companion = None
     if relationships or index.exists():
         raw = index.read_bytes()
@@ -156,13 +182,16 @@ def compile_recipe(
     )
     # Capture inventories cover only the service's entry EDMX, even when the
     # caller supplies additional referenced documents during offline compilation.
-    entry = model.documents.get(metadata_uri)
+    entry = model.documents.get(snapshot.uri)
     if (
         inventory := choice_inventory(manifest, entry.schemas.values() if entry else model.schemas)
     ) is not None:
         report["choice_inventory"] = inventory
-    if status in ("running", "incomplete"):
-        report["capture_status"] = status
+    if snapshot.status in ("running", "incomplete"):
+        report["capture_status"] = snapshot.status
+    report["provenance"] = sqlite_assessment(
+        report["source"], capture=capture_evidence(manifest), engine=engine
+    )
     report["input_sha256"] = inputs
     report["schema_sql_sha256"] = hashlib.sha256(sql.encode("utf-8")).hexdigest()
     publish(out, sql, report, model=model)

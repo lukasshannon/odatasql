@@ -22,6 +22,15 @@ See `source.documents` and `source.targets` in [mapping.json](mapping.json).
     Example.Item · EntityType · node 9
     {http://docs.oasis-open.org/odata/ns/edm}Annotation Term="Core.Description" String="A catalog item."
 
+## Engine provenance
+
+Source unknown. SQLite is the fallback. No identifying evidence.
+Selected source **sqlite** (defaulted). Target **sqlite**.
+Framework unknown.
+
+Scores rank evidence. Higher scores indicate stronger support.
+
+
 | OData declaration (input) | SQLite storage (output) |
 |---|---|
 | Entity type <code>Example.Record</code> | Table <code>Record</code> |

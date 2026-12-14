@@ -13,6 +13,15 @@ See `source.documents` and `source.targets` in [mapping.json](mapping.json).
     Node 0 · edmx = http://schemas.microsoft.com/ado/2007/06/edmx
     Node 2 · (default) = http://schemas.microsoft.com/ado/2009/11/edm
 
+## Engine provenance
+
+Source unknown. SQLite is the fallback. No identifying evidence.
+Selected source **sqlite** (defaulted). Target **sqlite**.
+Framework unknown.
+
+Scores rank evidence. Higher scores indicate stronger support.
+
+
 | OData declaration (input) | SQLite storage (output) |
 |---|---|
 | Entity type <code>Example.Item</code> | Table <code>Item</code> |

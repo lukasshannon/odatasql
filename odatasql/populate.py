@@ -46,6 +46,8 @@ from odatasql.population_progress import (
     ProgressTracker,
 )
 from odatasql.population_reporting import PopulationMetrics
+from odatasql.provenance.detection import sqlite_assessment
+from odatasql.provenance.evidence import body_signals, header_signals, row_signals
 from odatasql.sqlite.population_constraints import (
     ForeignKeyPositions,
     PopulationRowError,
@@ -132,6 +134,9 @@ class PopulationHTTP:
                 raise RequestFailure(f"HTTP request failed ({type(exc).__name__}).") from None
             finally:
                 self.metrics.add("response_seconds", time.perf_counter() - started)
+            self.metrics.signals.update(header_signals(response.headers))
+            if not stream and response.status_code >= 400:
+                self.metrics.signals.update(body_signals(response.content, error=True))
             self.metrics.record_error(response, url, self.session.headers)
             if response.status_code not in (429, 503) or attempt == 2:
                 return response
@@ -276,7 +281,8 @@ def positioned_rows(
                 raise ValueError("Invalid entity-set JSON response.") from None
         if not isinstance(page, dict):
             raise ValueError("Expected an OData JSON entity-set response.")
-        if isinstance(page.get("d"), dict):
+        verbose = isinstance(page.get("d"), dict)
+        if verbose:
             page = page["d"]
             rows = page.get("results")
             links = ["__next"] if "__next" in page else []
@@ -289,6 +295,9 @@ def positioned_rows(
             ]
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Expected a collection of OData entity records.")
+        if isinstance(session, PopulationHTTP):
+            session.metrics.signals.add("json.verbose" if verbose else "json.light")
+            session.metrics.signals.update(row_signals(rows[:32]))
         if links and (
             len(links) != 1 or not isinstance(page[links[0]], str) or not page[links[0]].strip()
         ):
@@ -1463,6 +1472,16 @@ def populate(
                 paging_fallback_sets=sorted(paging.fallback_sets),
                 **measurements(),
             )
+        captured_signals = [
+            item["rule"]
+            for item in recipe["provenance"]["evidence"]
+            if item["location"] == "capture"
+        ]
+        report["provenance"] = sqlite_assessment(
+            recipe["source"],
+            capture=captured_signals,
+            population=report["signals"],
+        )
         tracker.begin_phase("publish")
         publish_population(database, out, report, replace=replace)
         if resume:

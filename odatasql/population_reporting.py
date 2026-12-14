@@ -113,6 +113,7 @@ class PopulationMetrics:
         self.options = options
         self.report_service_errors = report_service_errors
         self.service_errors: list[dict] = []
+        self.signals: set[str] = set()
         self.total = Durations()
         self.sets: dict[str, Durations] = {}
         self.current: tuple[str, str] | None = None
@@ -155,10 +156,11 @@ class PopulationMetrics:
         """Return the measured elapsed whole-run time and the per-set breakdown."""
         self.total.duration_seconds = time.perf_counter() - start
         result: dict = {
+            "signals": sorted(self.signals),
             "timing": {
                 **asdict(self.total),
                 "sets": {name: asdict(duration) for name, duration in self.sets.items()},
-            }
+            },
         }
         if self.report_service_errors:
             result["service_errors"] = self.service_errors

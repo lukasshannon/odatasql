@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from html import escape
 
+from odatasql.provenance.detection import html as provenance_html
 from odatasql.provenance.render import annotation_details, source_html
 from odatasql.sqlite import MappingReport
 from odatasql.sqlite.model import Model
@@ -621,6 +622,8 @@ def schema_html(db: sqlite3.Connection, model: Model | None, report: MappingRepo
             f"<pre>{code(settings)}</pre></details>"
         )
     lines.append(source_html(report))
+    if "provenance" in report:
+        lines.append(provenance_html(report["provenance"]))
     lines.extend(missing_inputs(report))
     lines.extend(feature_coverage_view(report, objects))
     lines.extend(allowed_value_coverage(report, objects))

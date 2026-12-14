@@ -32,6 +32,18 @@ python -m venv .venv
 
 Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Then run `python -m pip install .`. The separate SQLite CLI is useful for running the sample queries.
 
+## Identify the source database
+
+Install from source for this feature. The v1.2.1 wheel predates engine detection.
+
+```sh
+odatasql detect examples/catalog-v4/metadata.edmx
+odatasql detect capture --format json
+odatasql detect capture --engine sqlserver --dialect postgresql
+```
+
+Detection works offline. It ranks possible databases and frameworks separately, explains conflicting evidence and marks SQLite as a fallback when the source is unclear. Use `--engine` to override the source and `--dialect` to plan a target. Compilation and population still produce SQLite. Look for `provenance` in `mapping.json` and the population report, or **Engine provenance** in the schema documentation. [Scoring, CLI options and privacy](docs/detection.md)
+
 ## Quick start
 
 Replace the URL with your OData service root. You can also pass its `$metadata` URL.

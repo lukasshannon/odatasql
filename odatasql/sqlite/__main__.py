@@ -6,6 +6,8 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
 
+from odatasql.provenance.rules import ENGINES
+
 from .recipe import compile_recipe
 from .recipe import publish as publish
 
@@ -40,6 +42,15 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
     parser.add_argument(
         "--strict", action="store_true", help="require SQLite enforcement for covered features"
     )
+    parser.add_argument(
+        "--engine", choices=ENGINES, help="override the reported source engine only"
+    )
+    parser.add_argument(
+        "--dialect",
+        choices=["sqlite"],
+        default="sqlite",
+        help="SQLite is the supported compilation target",
+    )
     args = parser.parse_args(argv)
     try:
         report = compile_recipe(
@@ -50,6 +61,7 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> None:
             references_from_files=args.reference,
             open_properties=args.open_property,
             strict=args.strict,
+            engine=args.engine,
         )
     except (OSError, KeyError, ValueError, ET.ParseError, sqlite3.Error) as exc:
         parser.exit(1, f"Compilation failed: {exc}\n")

@@ -964,6 +964,37 @@
     }
   },
   "storage_version": "1.0",
+  "provenance": {
+    "version": "1.0",
+    "rules_version": "1.0",
+    "evidence": [],
+    "framework": {
+      "name": null,
+      "status": "unknown",
+      "confidence": "none",
+      "reason": "No identifying evidence"
+    },
+    "framework_candidates": [],
+    "detected_engine": {
+      "name": "sqlite",
+      "status": "defaulted",
+      "confidence": "none",
+      "reason": "No identifying evidence"
+    },
+    "engine_candidates": [],
+    "source_engine": {
+      "name": "sqlite",
+      "status": "defaulted",
+      "confidence": "none",
+      "reason": "No identifying evidence"
+    },
+    "target_dialect": "sqlite",
+    "target_policy": "sqlite-workflow",
+    "overrides": {
+      "engine": null,
+      "dialect": null
+    }
+  },
   "input_sha256": {
     "metadata": "6d5ec87476a2acbdaa1dd83ed9946a687c51e6906e88371d3f6bcfdc5341413f"
   },

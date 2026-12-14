@@ -20,6 +20,7 @@ import requests
 
 from .._files import rename_directory
 from ..http import MAX_RETRY_WAIT, RequestOptions
+from ..provenance.evidence import body_signals, header_signals
 
 LOGGER = logging.getLogger(__name__)
 RETRY_STATUSES = {429, 502, 503, 504}
@@ -255,6 +256,7 @@ class CaptureClient:
                         ) from None
                 self.cooldown = max(10 * 2**attempt, self.delay)
                 continue
+            response_headers = self.safe_headers(r.headers)
             entry.update(
                 status=r.status_code,
                 content_type=(
@@ -264,13 +266,21 @@ class CaptureClient:
                 ),
                 bytes=len(r.content),
                 sha256=hashlib.sha256(r.content).hexdigest(),
-                response_headers=self.safe_headers(r.headers),
+                response_headers=response_headers,
                 file=None,
                 saved=None,
                 saved_bytes=0,
                 saved_sha256=None,
             )
             try:
+                if session is self.session:
+                    signals = header_signals(response_headers)
+                    if r.status_code >= 400 or "$top" in query:
+                        signals.update(body_signals(r.content, error=r.status_code >= 400))
+                    if signals:
+                        entry["signals"] = sorted(signals)
+                else:
+                    entry["external_metadata"] = True
                 entry["message"] = self.response_message(r)
                 if save is not False and (save_status is None or r.status_code == save_status):
                     body = save(r) if callable(save) else r.content

@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
+from odatasql.provenance.evidence import known_signals
 from odatasql.sqlite.storage.columns import q
 
 STATE = q("@population/checkpoint")
@@ -68,6 +69,9 @@ def merge_checkpoint_metrics(previous: dict, current: dict) -> dict:
         }
         for name in dict.fromkeys([*old_sets, *new_sets])
     }
+    result["signals"] = sorted(
+        known_signals(previous.get("signals")) | known_signals(current.get("signals"))
+    )
     if "service_errors" in current:
         result["service_errors"] = previous.get("service_errors", []) + current["service_errors"]
     return result

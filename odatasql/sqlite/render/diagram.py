@@ -11,6 +11,7 @@ from html import escape
 from itertools import groupby
 from typing import NamedTuple
 
+from odatasql.provenance.detection import markdown as provenance_markdown
 from odatasql.provenance.render import source_markdown
 from odatasql.sqlite import MappingReport
 from odatasql.sqlite.storage.choices import choice_storage_type
@@ -210,6 +211,8 @@ def markdown_diagram(db: sqlite3.Connection, report: MappingReport) -> str:
     """Render the source mapping and key diagram from an already instantiated recipe."""
     lines = ["# OData to SQLite", ""]
     lines.extend(source_markdown(report))
+    if "provenance" in report:
+        lines.append(provenance_markdown(report["provenance"]))
     mappings = list(source_mappings(report))
     if mappings:
         lines.extend(["| OData declaration (input) | SQLite storage (output) |", "|---|---|"])
