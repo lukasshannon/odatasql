@@ -11,6 +11,7 @@ from pathlib import Path
 from odatasql._files import rename_directory
 from odatasql.capture.generic import capture_service
 from odatasql.capture.manifest import read_manifest
+from odatasql.engines.hana.profile import HanaProfile
 from odatasql.engines.mysql.profile import MySQLProfile
 from odatasql.engines.native.artifacts import write_json
 from odatasql.engines.native.rows import records, stage
@@ -186,8 +187,10 @@ def reconstruct(
                 write_json(local / "data.sqlite.report.json", stats)
             rename_directory(local, out)
             return report
-        profile: PostgreSQLProfile | SQLServerProfile | MySQLProfile | OracleProfile
-        if target == "oracle":
+        profile: PostgreSQLProfile | SQLServerProfile | MySQLProfile | OracleProfile | HanaProfile
+        if target == "hana":
+            profile = HanaProfile(schema)
+        elif target == "oracle":
             profile = OracleProfile(schema)
         elif target == "postgresql":
             profile = PostgreSQLProfile(schema)

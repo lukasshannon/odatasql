@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from ..hana import database as hana
 from ..mysql import database as mysql
 from ..mysql.container import trial as mysql_trial
 from ..oracle import database as oracle
@@ -16,7 +17,7 @@ from ..sqlserver.container import trial as sqlserver_trial
 def dialect(directory: Path) -> str:
     """Reject non-native inputs before contacting a server."""
     value = json.loads((directory / "mapping.json").read_bytes()).get("dialect")
-    if value not in ("postgresql", "sqlserver", "azure-sql", "mysql", "mariadb", "oracle"):
+    if value not in ("postgresql", "sqlserver", "azure-sql", "mysql", "mariadb", "oracle", "hana"):
         raise ValueError("Expected a supported native recipe.")
     return value
 
@@ -28,6 +29,8 @@ def database(directory: Path, connection: str, *, load: bool = False) -> dict:
         return mysql.database(directory, connection, load=load)
     if engine == "oracle":
         return oracle.database(directory, connection, load=load)
+    if engine == "hana":
+        return hana.database(directory, connection, load=load)
     backend = postgres if engine == "postgresql" else sqlserver
     return backend.database(directory, connection, load=load)
 
@@ -41,4 +44,8 @@ def trial(directory: Path, *, accept_eula: bool = False) -> dict:
         return postgres_trial(directory)
     if engine == "oracle":
         return oracle_trial(directory)
+    if engine == "hana":
+        raise ValueError(
+            "Use a licensed HANA instance with --prompt-connection or --connection-stdin."
+        )
     return sqlserver_trial(directory, accept_eula=accept_eula)

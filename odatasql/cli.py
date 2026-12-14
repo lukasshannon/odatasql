@@ -26,7 +26,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser(
         "reconstruct",
-        help="Generate a PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, Azure SQL or SQLite snapshot.",
+        help="Generate a PostgreSQL, MySQL, MariaDB, Oracle, SAP HANA, SQL Server, Azure SQL or SQLite snapshot.",
     )
     commands.add_parser("load", help="Load a trusted native snapshot and verify before commit.")
     commands.add_parser("verify", help="Compare a native snapshot with the target database.")

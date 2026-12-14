@@ -38,6 +38,7 @@ def main(command: str, argv: Sequence[str]) -> None:
                 "mysql",
                 "mariadb",
                 "oracle",
+                "hana",
             ),
         )
         parser.add_argument("--schema", default="odata", help="new native schema")

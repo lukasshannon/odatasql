@@ -73,7 +73,7 @@ def wire_value(col: dict, value: object, *, legacy: bool, fractional_limit: int 
         text = str(value)
         if not number.is_finite() or (number.is_zero() and number.is_signed()):
             widen(col, "Special decimal spelling preserved as text.")
-        elif col["type"].startswith(("numeric", "decimal(", "NUMBER(")):
+        elif col["type"].startswith(("numeric", "decimal(", "NUMBER(", "DECIMAL(")):
             size = re.findall(r"\d+", col["type"])
             scale = max(0, -int(number.as_tuple().exponent))
             whole = max(0, number.adjusted() + 1) if number else 0

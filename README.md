@@ -44,6 +44,19 @@ odatasql detect capture --engine sqlserver --dialect postgresql
 
 Detection works offline. It ranks possible databases and frameworks separately, explains conflicting evidence and marks SQLite as a fallback when the source is unclear. Use `--engine` to override the source and `--dialect` to plan a target. Compilation and population still produce SQLite. Look for `provenance` in `mapping.json` and the population report, or **Engine provenance** in the schema documentation. [Scoring, CLI options and privacy](docs/detection.md)
 
+## SAP HANA snapshots
+
+Generate scripts offline with the base package. For live loading and verification, review the [SAP driver terms](https://pypi.org/project/hdbcli/) and install the optional driver from a source checkout.
+
+```sh
+python -m pip install ".[hana]"
+odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect hana --schema messages --out build/hana
+odatasql load build/hana --prompt-connection
+odatasql verify build/hana --prompt-connection
+```
+
+Use a new schema name. At the hidden prompt supply a tenant SQL endpoint such as `hana+tls://user:password@db.example:443`. The loader verifies an existing schema without modifying it. See the [SAP HANA guide](docs/hana.md) for privileges, storage choices and testing.
+
 ## Oracle snapshots
 
 Install from source for Oracle support. Offline generation works without the optional driver.

@@ -118,7 +118,7 @@ def native_plan(
             db,
             report,
             choose,
-            delete_actions=dialect in ("postgresql", "mysql", "mariadb", "oracle"),
+            delete_actions=dialect in ("postgresql", "mysql", "mariadb", "oracle", "hana"),
         )
     for entity, spec in report["entities"].items():
         table = tables[spec["table"]]
@@ -151,7 +151,7 @@ def native_plan(
                 if dialect == "oracle"
                 else (
                     "Direct CASCADE, SET NULL and RESTRICT actions are retained. SET DEFAULT and trigger-based actions use NO ACTION. SQLite views and triggers are not translated."
-                    if dialect in ("postgresql", "mysql", "mariadb")
+                    if dialect in ("postgresql", "mysql", "mariadb", "hana")
                     else "Foreign keys use NO ACTION. SQLite triggers, views and application obligations are not translated."
                 )
             ),

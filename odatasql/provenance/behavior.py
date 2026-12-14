@@ -298,6 +298,7 @@ def replay(
     postgresql: bool = False,
     mysql: bool = False,
     oracle: bool = False,
+    hana: bool = False,
 ) -> list[dict]:
     """Replay predicates against actual target defaults, independently of data fidelity."""
     results = []
@@ -324,18 +325,29 @@ def replay(
                 if code == "timestamp"
                 else TESTS[code][2]
             )
+        if hana:
+            predicate = (
+                "TO_TIMESTAMP('2020-01-01 00:00:00.0000001','YYYY-MM-DD HH24:MI:SS.FF7') > TO_TIMESTAMP('2020-01-01 00:00:00','YYYY-MM-DD HH24:MI:SS')"
+                if code == "timestamp"
+                else TESTS[code][2]
+            )
         actual = None
         if predicate:
             cursor.execute(
-                f"SELECT CASE WHEN {predicate} THEN 1 ELSE 0 END" + (" FROM dual" if oracle else "")
+                f"SELECT CASE WHEN {predicate} THEN 1 ELSE 0 END"
+                + (" FROM dual" if oracle else " FROM DUMMY" if hana else "")
             )
             actual = bool(cursor.fetchone()[0])
         results.append({"id": code, "source": item["result"], "target": actual})
     if evidence["nulls_first"] is not None:
         cursor.execute(
-            "SELECT v FROM (SELECT CAST(NULL AS VARCHAR2(1)) v FROM dual UNION ALL SELECT 'x' FROM dual) ORDER BY v ASC"
-            if oracle
-            else "SELECT v FROM (SELECT NULL AS v UNION ALL SELECT 'x') AS t ORDER BY v ASC"
+            "SELECT v FROM (SELECT CAST(NULL AS NVARCHAR(1)) AS v FROM DUMMY UNION ALL SELECT 'x' FROM DUMMY) AS t ORDER BY v ASC"
+            if hana
+            else (
+                "SELECT v FROM (SELECT CAST(NULL AS VARCHAR2(1)) v FROM dual UNION ALL SELECT 'x' FROM dual) ORDER BY v ASC"
+                if oracle
+                else "SELECT v FROM (SELECT NULL AS v UNION ALL SELECT 'x') AS t ORDER BY v ASC"
+            )
         )
         first = cursor.fetchone()[0]
         results.append(
