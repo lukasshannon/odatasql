@@ -3,25 +3,14 @@
 import importlib
 import os
 import secrets
-import subprocess
 import time
 from contextlib import closing
 from pathlib import Path
 
+from ..native.docker import docker
 from .database import database
 
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
-
-
-def docker(*args: str, password: str | None = None) -> str:
-    """Keep the generated password out of command arguments and diagnostic output."""
-    env = os.environ.copy()
-    if password:
-        env["MSSQL_SA_PASSWORD"] = password
-    result = subprocess.run(["docker", *args], capture_output=True, text=True, env=env)
-    if result.returncode:
-        raise ValueError(f"Docker {args[0]} failed. Check the local Linux engine and image.")
-    return result.stdout.strip()
 
 
 def trial(directory: Path, *, accept_eula: bool) -> dict:

@@ -290,7 +290,9 @@ class Experiment:
             }
 
 
-def replay(cursor: Any, evidence: dict, *, sqlite: bool = False) -> list[dict]:
+def replay(
+    cursor: Any, evidence: dict, *, sqlite: bool = False, postgresql: bool = False
+) -> list[dict]:
     """Replay predicates against actual target defaults, independently of data fidelity."""
     results = []
     for item in evidence["probes"]:
@@ -298,6 +300,12 @@ def replay(cursor: Any, evidence: dict, *, sqlite: bool = False) -> list[dict]:
         if code not in TESTS or item["outcome"] != "observed":
             continue
         predicate = TESTS[code][2 if sqlite else 1]
+        if postgresql:
+            predicate = (
+                "TIMESTAMPTZ '2020-01-01T00:00:00.0000001Z' > TIMESTAMPTZ '2020-01-01T00:00:00Z'"
+                if code == "timestamp"
+                else TESTS[code][2]
+            )
         actual = None
         if predicate:
             actual = bool(

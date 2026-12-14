@@ -44,6 +44,19 @@ odatasql detect capture --engine sqlserver --dialect postgresql
 
 Detection works offline. It ranks possible databases and frameworks separately, explains conflicting evidence and marks SQLite as a fallback when the source is unclear. Use `--engine` to override the source and `--dialect` to plan a target. Compilation and population still produce SQLite. Look for `provenance` in `mapping.json` and the population report, or **Engine provenance** in the schema documentation. [Scoring, CLI options and privacy](docs/detection.md)
 
+## PostgreSQL snapshots
+
+Install from source for this feature. Generate PostgreSQL scripts offline with the base package. Install the optional driver to load and verify them.
+
+```sh
+python -m pip install ".[postgresql]"
+odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect postgresql --out build/pg
+odatasql load build/pg --prompt-connection
+odatasql verify build/pg --prompt-connection
+```
+
+Use a PostgreSQL connection string at the hidden prompt. For a disposable local test with Docker, run `odatasql load build/pg --test-container`. For a live OData service, use `odatasql reconstruct capture --dialect postgresql --with-data --prompt-token --out build/live`. Keep generated data private and load only trusted recipes. [PostgreSQL types, precision and verification](docs/postgresql.md)
+
 ## SQL Server and Azure SQL snapshots
 
 Install from source to generate native T-SQL without a running server. This offline example includes four fictional messages.

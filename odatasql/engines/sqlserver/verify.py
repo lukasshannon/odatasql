@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
-from collections import Counter, defaultdict
-from contextlib import closing
+from collections import defaultdict
+from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -13,6 +11,7 @@ from typing import Any
 from odatasql import edm
 from odatasql.provenance.behavior import replay
 
+from ..native.comparison import compare
 from .profile import SQLServerProfile, quote
 from .values import TEMPORAL
 
@@ -147,29 +146,6 @@ def canonical(value: str | None, col: dict) -> str | None:
     return value
 
 
-def difference(column: dict, expected: str | None, actual: str | None) -> str:
-    """Classify non-equivalent cells without including either value."""
-    if expected is None or actual is None:
-        return "null_or_empty" if "" in (expected, actual) else "null"
-    primitive = column["primitive"]
-    if primitive == "Edm.DateTimeOffset" and column["type"].startswith("datetimeoffset"):
-        if edm.DateTimeOffset.instant(expected) == edm.DateTimeOffset.instant(actual):
-            return "offset"
-        return "timestamp"
-    if primitive == "Edm.String":
-        return "padding" if expected.rstrip(" ") == actual.rstrip(" ") else "text"
-    if primitive in ("Edm.Binary", "Edm.Stream"):
-        return "binary"
-    if primitive in ("Edm.Decimal", "Edm.Single", "Edm.Double"):
-        return "numeric"
-    return "value"
-
-
-def key_of(table: dict, values: dict) -> str:
-    """Build an exact composite comparison key confined to the temporary index."""
-    return json.dumps([canonical(values[k], table["columns"][k]) for k in table["key"]])
-
-
 def verify(cursor: Any, plan: dict, directory: Path) -> dict:
     """Stream the database through a temporary key index. Return value-free diagnostics."""
     profile = SQLServerProfile(plan["dialect"], plan["schema"])
@@ -189,54 +165,10 @@ def verify(cursor: Any, plan: dict, directory: Path) -> dict:
     if evidence := plan["provenance"].get("behavior"):
         result["behavior"] = replay(cursor, evidence)
         result["unverified"][1] = "Behavior beyond tested literals and database defaults"
-    with closing(sqlite3.connect("")) as db:
-        db.execute("CREATE TABLE expected(t TEXT,k TEXT,v TEXT,PRIMARY KEY(t,k)) WITHOUT ROWID")
-        with (directory / "values.jsonl").open(encoding="utf8") as data:
-            for line in data:
-                name, values = json.loads(line)
-                db.execute(
-                    "INSERT INTO expected VALUES(?,?,?)",
-                    (name, key_of(plan["tables"][name], values), json.dumps(values)),
-                )
-        for name, table in plan["tables"].items():
-            columns = table["columns"]
-            output = ", ".join(projection(col, spec) for col, spec in columns.items())
-            failures: Counter[str] = Counter()
-            equivalent: Counter[str] = Counter()
-            kinds: dict[str, Counter[str]] = defaultdict(Counter)
-            count = unexpected = checked = 0
-            for row in cursor.execute(f"SELECT {output} FROM {profile.table(name)}"):
-                count += 1
-                values = {k: read_value(v, columns[k]) for k, v in zip(columns, row, strict=True)}
-                key = key_of(table, values)
-                match = db.execute(
-                    "DELETE FROM expected WHERE t=? AND k=? RETURNING v", (name, key)
-                ).fetchone()
-                if not match:
-                    unexpected += 1
-                    continue
-                expected = json.loads(match[0])
-                for col, actual in values.items():
-                    checked += 1
-                    original = expected[col]
-                    if actual == original:
-                        continue
-                    if canonical(actual, columns[col]) == canonical(original, columns[col]):
-                        equivalent[col] += 1
-                    else:
-                        failures[col] += 1
-                        kinds[col][difference(columns[col], original, actual)] += 1
-            missing = db.execute("SELECT count(*) FROM expected WHERE t=?", (name,)).fetchone()[0]
-            if failures or missing or unexpected or table["rows"] != count:
-                result["passed"] = False
-            result["tables"][name] = {
-                "expected": table["rows"],
-                "actual": count,
-                "cells_checked": checked,
-                "missing": missing,
-                "unexpected": unexpected,
-                "mismatches": dict(failures),
-                "mismatch_kinds": dict(kinds),
-                "equivalent_spelling": dict(equivalent),
-            }
-    return result
+
+    def read_rows(name: str, columns: dict) -> Iterator[dict]:
+        output = ", ".join(projection(col, spec) for col, spec in columns.items())
+        for row in cursor.execute(f"SELECT {output} FROM {profile.table(name)}"):
+            yield {k: read_value(v, columns[k]) for k, v in zip(columns, row, strict=True)}
+
+    return compare(plan, directory, result, read_rows, canonical)

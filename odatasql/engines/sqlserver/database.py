@@ -8,8 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from ..native.artifacts import FILES, digest, write_verification
 from .profile import SQLServerProfile
-from .scripts import FILES, digest, write_json
 from .verify import verify
 
 
@@ -73,27 +73,4 @@ def database(directory: Path, connection: str, *, load: bool = False) -> dict:
             f"SQL Server {phase} failed. Check target access, driver, schema and data constraints."
         ) from None
     result["operation"] = "load" if load and not exists else "verify"
-    write_json(directory / "verification.json", result)
-    lines = [
-        "# Snapshot verification",
-        "",
-        "Passed" if result["passed"] else "Failed",
-        "",
-        *result["structure"],
-    ]
-    for name, item in result["tables"].items():
-        lines.append(
-            f"    {name}: {item['actual']} of {item['expected']} rows, {item['cells_checked']} cells checked, {item['missing']} missing, {item['unexpected']} unexpected."
-        )
-        for key in ("mismatches", "equivalent_spelling"):
-            for column, count in item[key].items():
-                lines.append(f"        {column} · {key} {count}")
-    if "behavior" in result:
-        lines.extend(["", "## Behavioral comparisons (advisory)", ""])
-        for check in result["behavior"]:
-            lines.append(
-                f"    {check['id']} · {check['status']} · service {check['source']} · target {check['target']}"
-            )
-    lines.extend(["", "## Unverified", "", *result["unverified"], ""])
-    (directory / "verification.md").write_bytes("\n".join(lines).encode())
-    return result
+    return write_verification(directory, result)

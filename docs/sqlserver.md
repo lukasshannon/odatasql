@@ -14,7 +14,7 @@ odatasql reconstruct examples/catalog-v4/metadata.edmx --dialect azure-sql --out
 
 Use a new directory per snapshot. Open `schema.html` for the table list, types, generation rules, foreign keys and limitations. Review `mapping.json` and `provenance.json` before importing data.
 
-By default `reconstruct` follows the [selected source engine](detection.md). Use `--engine` to override detection and `--dialect` to independently select `sqlserver`, `azure-sql` or `sqlite`. Other detected engines require an explicit supported dialect. SQLite is the fallback for inconclusive evidence. The target is chosen before downloading records. The final assessment can reflect additional traffic without changing the chosen target. Existing `compile`, `populate` and `fetch` remain SQLite commands.
+By default `reconstruct` follows the [selected source engine](detection.md). Use `--engine` to override detection and `--dialect` to independently select `sqlserver`, `azure-sql`, [`postgresql`](postgresql.md) or `sqlite`. Other detected engines require an explicit supported dialect. SQLite is the fallback for inconclusive evidence. The target is chosen before downloading records. The final assessment can reflect additional traffic without changing the chosen target. Existing `compile`, `populate` and `fetch` remain SQLite commands.
 
 ## Optional comparison checks
 

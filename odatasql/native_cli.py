@@ -6,8 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from .engines.sqlserver.container import trial
-from .engines.sqlserver.database import database
+from .engines.native.operations import database, trial
 from .http import add_request_arguments, read_request_options
 from .provenance.rules import ENGINES
 from .reconstruct import reconstruct
@@ -29,8 +28,8 @@ def main(command: str, argv: Sequence[str]) -> None:
         )
         parser.add_argument("--out", required=True, type=Path, help="new output directory")
         parser.add_argument("--engine", choices=ENGINES)
-        parser.add_argument("--dialect", choices=("sqlite", "sqlserver", "azure-sql"))
-        parser.add_argument("--schema", default="odata", help="new SQL Server schema")
+        parser.add_argument("--dialect", choices=("sqlite", "sqlserver", "azure-sql", "postgresql"))
+        parser.add_argument("--schema", default="odata", help="new native schema")
         parser.add_argument(
             "--reference", nargs=2, action="append", default=[], metavar=("URI", "FILE")
         )
@@ -57,18 +56,20 @@ def main(command: str, argv: Sequence[str]) -> None:
         parser.add_argument("directory", type=Path, help="trusted native recipe directory")
         auth = parser.add_mutually_exclusive_group(required=True)
         auth.add_argument(
-            "--prompt-connection", action="store_true", help="prompt for an ODBC connection string"
+            "--prompt-connection",
+            action="store_true",
+            help="prompt for a PostgreSQL DSN or ODBC connection string",
         )
         auth.add_argument(
             "--connection-stdin",
             action="store_true",
-            help="read an ODBC connection string from a secure pipe",
+            help="read a PostgreSQL DSN or ODBC connection string from a secure pipe",
         )
         if command == "load":
             auth.add_argument(
                 "--test-container",
                 action="store_true",
-                help="load and verify once in a disposable local SQL Server Developer container",
+                help="load and verify once in a disposable local database container",
             )
             parser.add_argument(
                 "--accept-eula",
@@ -107,10 +108,10 @@ def main(command: str, argv: Sequence[str]) -> None:
             show_differences(result.get("behavior", []))
             if not result["passed"]:
                 parser.exit(1, "Verification failed. See verification.json.\n")
-            print("Verification passed. Removed the temporary SQL Server instance.")
+            print("Verification passed. Removed the temporary database instance.")
         else:
             connection = (
-                getpass.getpass("ODBC connection string: ")
+                getpass.getpass("Database connection string: ")
                 if args.prompt_connection
                 else sys.stdin.readline().rstrip("\r\n")
             )

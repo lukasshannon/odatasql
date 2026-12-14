@@ -11,10 +11,11 @@ from pathlib import Path
 from odatasql._files import rename_directory
 from odatasql.capture.generic import capture_service
 from odatasql.capture.manifest import read_manifest
+from odatasql.engines.native.artifacts import write_json
+from odatasql.engines.native.rows import records, stage
+from odatasql.engines.postgresql.profile import PostgreSQLProfile
 from odatasql.engines.sqlite import SQLiteProfile, transfer
 from odatasql.engines.sqlserver.profile import SQLServerProfile
-from odatasql.engines.sqlserver.rows import records, stage
-from odatasql.engines.sqlserver.scripts import write_json, write_scripts
 from odatasql.http import RequestOptions
 from odatasql.populate import populate
 from odatasql.population_reporting import PopulationMetrics
@@ -122,7 +123,7 @@ def reconstruct(
 
         if target == "sqlite":
             if rows:
-                raise ValueError("Local rows require --dialect sqlserver or azure-sql.")
+                raise ValueError("Local rows require --dialect sqlserver, azure-sql or postgresql.")
             sqlite_profile = SQLiteProfile(
                 assessment, report, (local / "schema.sql").read_bytes().decode()
             )
@@ -183,7 +184,11 @@ def reconstruct(
                 write_json(local / "data.sqlite.report.json", stats)
             rename_directory(local, out)
             return report
-        profile = SQLServerProfile(target, schema)
+        profile = (
+            PostgreSQLProfile(schema)
+            if target == "postgresql"
+            else SQLServerProfile(target, schema)
+        )
         plan = profile.plan((local / "schema.sql").read_text("utf8"), report)
         native = work / "native"
         native.mkdir()
@@ -210,7 +215,7 @@ def reconstruct(
                     metrics,
                 )
                 with closing(stream):
-                    stage(db, snapshot.model, plan, report, stream, legacy)
+                    stage(db, snapshot.model, plan, report, stream, legacy, profile.encode)
                 plan["unresolved_relationships"] = report.get("unresolved_relationships", [])
             if experiment:
                 assessment = observe(experiment, report.get("requests_used", 0), metrics.signals)
@@ -222,6 +227,6 @@ def reconstruct(
                     engine=engine,
                     dialect=target,
                 )
-            write_scripts(native, db, profile, plan, assessment)
+            profile.write(native, db, plan, assessment)
         rename_directory(native, out)
         return plan

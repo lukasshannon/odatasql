@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from urllib.parse import quote
 
@@ -21,8 +21,6 @@ from odatasql.populate import (
 )
 from odatasql.population_reporting import PopulationMetrics
 from odatasql.sqlite.model import Model
-
-from .values import encode
 
 
 def resources(report: dict) -> dict:
@@ -143,7 +141,14 @@ def member(row: dict, path: str) -> object:
     return value
 
 
-def project(model: Model, table: dict, row: dict, generated: dict, legacy: bool) -> dict:
+def project(
+    model: Model,
+    table: dict,
+    row: dict,
+    generated: dict,
+    legacy: bool,
+    encode: Callable[..., str | None],
+) -> dict:
     """Produce one physical row, validating every column against its EDM primitive."""
     result = {}
     for name, column in table["columns"].items():
@@ -203,6 +208,7 @@ def stage(
     report: dict,
     records: Iterator[tuple[str, dict, dict]],
     legacy: bool,
+    encode: Callable[..., str | None],
 ) -> None:
     """Sort by key on disk while detecting required column-wide lossless fallbacks."""
     tables = plan["tables"]
@@ -225,7 +231,7 @@ def stage(
                 actual = actual or row["__metadata"].get("type")
             if actual and str(actual).removeprefix("#") != tables[name]["entity_type"]:
                 raise ValueError("Runtime entity type differs from the declared set type.")
-            values = project(model, tables[name], row, generated, legacy)
+            values = project(model, tables[name], row, generated, legacy, encode)
             store(name, values)
             for collection in report["collections"]:
                 if collection["owner_table"] != name:
@@ -240,7 +246,9 @@ def stage(
                 target = tables[child]
                 item_fields = {k: v for k, v in target["columns"].items() if v["path"]}
                 for item, position in collection_rows(items, collection):
-                    output = project(model, {"columns": item_fields}, {"value": item}, {}, legacy)
+                    output = project(
+                        model, {"columns": item_fields}, {"value": item}, {}, legacy, encode
+                    )
                     output.update(keys)
                     output.update(position)
                     store(child, output)

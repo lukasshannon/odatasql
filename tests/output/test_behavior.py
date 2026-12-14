@@ -129,6 +129,21 @@ def test_portable_collation_requires_consistent_evidence(
         ).fetchone() == ("NOCASE" if expected else "BINARY",)
 
 
+@pytest.mark.skipif(
+    not os.getenv("ODATASQL_TEST_POSTGRES"), reason="requires disposable PostgreSQL"
+)
+def test_postgres_probe_replay(service: Service) -> None:
+    from odatasql.engines.native.operations import database as native_database
+
+    service.run(dialect="postgresql", schema="sample_" + uuid.uuid4().hex, with_data=True)
+    result = native_database(service.path / "out", os.environ["ODATASQL_TEST_POSTGRES"], load=True)
+    assert result["passed"]
+    checks = {r["id"]: r for r in result["behavior"]}
+    assert checks["nulls_first"]["target"] is False
+    assert checks["timestamp"]["target"] is False
+    assert checks["decimal"]["target"] is True
+
+
 def test_observations_and_sqlite_replay(service: Service) -> None:
     evidence = service.run(probe_errors=True)
     assert evidence["requests"] == 11
