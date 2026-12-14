@@ -44,6 +44,23 @@ odatasql detect capture --engine sqlserver --dialect postgresql
 
 Detection works offline. It ranks possible databases and frameworks separately, explains conflicting evidence and marks SQLite as a fallback when the source is unclear. Use `--engine` to override the source and `--dialect` to plan a target. Compilation and population still produce SQLite. Look for `provenance` in `mapping.json` and the population report, or **Engine provenance** in the schema documentation. [Scoring, CLI options and privacy](docs/detection.md)
 
+## SQL Server and Azure SQL snapshots
+
+Install from source to generate native T-SQL without a running server. This offline example includes four fictional messages.
+
+```sh
+odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect sqlserver --out build/native
+```
+
+For a captured service, run `odatasql reconstruct capture --dialect azure-sql --with-data --prompt-token --out build/cloud`. The output includes executable SQL, a mapping, source evidence, data and comparison files. Keep it private. To load a trusted recipe into a new schema inside an existing database, install `python -m pip install ".[sqlserver]"` and a SQL Server ODBC driver.
+
+```sh
+odatasql load build/native --prompt-connection
+odatasql verify build/native --prompt-connection
+```
+
+Loading verifies the table structure and extracted values before committing. [Native types, supported models, lossless fallbacks, disposable Docker tests and limitations](docs/sqlserver.md)
+
 ## Quick start
 
 Replace the URL with your OData service root. You can also pass its `$metadata` URL.

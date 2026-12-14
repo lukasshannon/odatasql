@@ -19,6 +19,7 @@ The fictional service responses in the tests and the simulated Choice catalog de
 | Python | [Python Software Foundation license and bundled notices](https://docs.python.org/3/license.html) |
 | SQLite | [Public-domain dedication and policy](https://sqlite.org/copyright.html) |
 | Requests | [Apache License 2.0 and copyright information](https://github.com/psf/requests/blob/main/LICENSE) |
+| Optional SQL Server loader | [pyodbc license](https://github.com/mkleehammer/pyodbc/blob/5.5.0/LICENSE.txt), [Microsoft ODBC driver](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server) and [SQL Server container terms and prerequisites](https://learn.microsoft.com/en-us/sql/linux/install-upgrade/quickstart-install-docker). Install separately. |
 | Poetry Core | [MIT license and copyright notice](https://github.com/python-poetry/poetry-core/blob/main/LICENSE) |
 | pytest, Black, mypy and Ruff | [pytest](https://github.com/pytest-dev/pytest/blob/main/LICENSE), [Black](https://github.com/psf/black/blob/main/LICENSE), [mypy and its bundled notices](https://github.com/python/mypy/blob/master/LICENSE), [Ruff and its bundled notices](https://github.com/astral-sh/ruff/blob/main/LICENSE) |
 | Type stubs | [Typeshed Apache License 2.0](https://github.com/python/typeshed/blob/main/LICENSE) |

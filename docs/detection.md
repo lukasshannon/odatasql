@@ -22,7 +22,7 @@ odatasql compile capture --engine sqlserver --dialect sqlite --out recipe
 ```
 
 - `detect` defaults to Markdown. Use `--metadata-uri` and repeatable `--reference URI FILE` as for [offline compilation](external-schemas.md).
-- `--engine` overrides the source choice. `--dialect` independently selects a planned target. With no dialect, detection follows the selected source. Names are `sqlserver`, `azure-sql`, `postgresql`, `mysql`, `mariadb`, `oracle`, `hana` and `sqlite`. Planning produces no DDL.
+- `--engine` overrides the source choice. `--dialect` independently selects a planned target. With no dialect, detection follows the selected source. Names are `sqlserver`, `azure-sql`, `postgresql`, `mysql`, `mariadb`, `oracle`, `hana` and `sqlite`. Planning produces no DDL. Use [reconstruct](sqlserver.md) for SQL Server, Azure SQL or SQLite.
 - `compile` always generates SQLite. It accepts `--engine` for provenance and only `sqlite` for `--dialect`. Read `mapping.json` → `provenance` and **Engine provenance** in `schema.md` or `schema.html`. The four recipe filenames, SQL and storage conventions are unchanged.
 - `populate` and `fetch` include an updated assessment in the completed database's sibling `.report.json`. This includes signals from actual page reads. It leaves the original capture and any earlier recipe unchanged. The accessibility check `populate --probe` retains its existing purpose.
 

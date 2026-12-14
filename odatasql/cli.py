@@ -25,6 +25,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser(
+        "reconstruct", help="Generate a native SQL Server, Azure SQL or SQLite snapshot."
+    )
+    commands.add_parser("load", help="Load a trusted native snapshot and verify before commit.")
+    commands.add_parser("verify", help="Compare a native snapshot with the target database.")
+    commands.add_parser(
         "detect", help="Rank source engines from local metadata and captured evidence."
     )
     commands.add_parser("capture", help="Download metadata and survey an OData service.")
@@ -42,7 +47,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.print_help()
         return
     command = parser.parse_args(args[:1]).command
-    if command == "detect":
+    if command in ("reconstruct", "load", "verify"):
+        from .native_cli import main as native
+
+        native(command, args[1:])
+    elif command == "detect":
         from .provenance.cli import main as detect
 
         detect(args[1:])
