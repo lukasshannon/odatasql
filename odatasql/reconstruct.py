@@ -14,6 +14,7 @@ from odatasql.capture.manifest import read_manifest
 from odatasql.engines.mysql.profile import MySQLProfile
 from odatasql.engines.native.artifacts import write_json
 from odatasql.engines.native.rows import records, stage
+from odatasql.engines.oracle.profile import OracleProfile
 from odatasql.engines.postgresql.profile import PostgreSQLProfile
 from odatasql.engines.sqlite import SQLiteProfile, transfer
 from odatasql.engines.sqlserver.profile import SQLServerProfile
@@ -185,8 +186,10 @@ def reconstruct(
                 write_json(local / "data.sqlite.report.json", stats)
             rename_directory(local, out)
             return report
-        profile: PostgreSQLProfile | SQLServerProfile | MySQLProfile
-        if target == "postgresql":
+        profile: PostgreSQLProfile | SQLServerProfile | MySQLProfile | OracleProfile
+        if target == "oracle":
+            profile = OracleProfile(schema)
+        elif target == "postgresql":
             profile = PostgreSQLProfile(schema)
         elif target in ("mysql", "mariadb"):
             profile = MySQLProfile(target, schema)

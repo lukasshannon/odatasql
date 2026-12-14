@@ -5,6 +5,8 @@ from pathlib import Path
 
 from ..mysql import database as mysql
 from ..mysql.container import trial as mysql_trial
+from ..oracle import database as oracle
+from ..oracle.container import trial as oracle_trial
 from ..postgresql import database as postgres
 from ..postgresql.container import trial as postgres_trial
 from ..sqlserver import database as sqlserver
@@ -14,7 +16,7 @@ from ..sqlserver.container import trial as sqlserver_trial
 def dialect(directory: Path) -> str:
     """Reject non-native inputs before contacting a server."""
     value = json.loads((directory / "mapping.json").read_bytes()).get("dialect")
-    if value not in ("postgresql", "sqlserver", "azure-sql", "mysql", "mariadb"):
+    if value not in ("postgresql", "sqlserver", "azure-sql", "mysql", "mariadb", "oracle"):
         raise ValueError("Expected a supported native recipe.")
     return value
 
@@ -24,6 +26,8 @@ def database(directory: Path, connection: str, *, load: bool = False) -> dict:
     engine = dialect(directory)
     if engine in ("mysql", "mariadb"):
         return mysql.database(directory, connection, load=load)
+    if engine == "oracle":
+        return oracle.database(directory, connection, load=load)
     backend = postgres if engine == "postgresql" else sqlserver
     return backend.database(directory, connection, load=load)
 
@@ -35,4 +39,6 @@ def trial(directory: Path, *, accept_eula: bool = False) -> dict:
         return mysql_trial(directory, engine)
     if engine == "postgresql":
         return postgres_trial(directory)
+    if engine == "oracle":
+        return oracle_trial(directory)
     return sqlserver_trial(directory, accept_eula=accept_eula)

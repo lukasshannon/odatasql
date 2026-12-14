@@ -16,7 +16,9 @@ def difference(column: dict, expected: str | None, actual: str | None) -> str:
         return "null_or_empty" if "" in (expected, actual) else "null"
     primitive = column["primitive"]
     if primitive == "Edm.DateTimeOffset" and (
-        column["type"].startswith("datetimeoffset") or "offset_column" in column
+        column["type"].startswith("datetimeoffset")
+        or column["type"].endswith("WITH TIME ZONE")
+        or "offset_column" in column
     ):
         if edm.DateTimeOffset.instant(expected) == edm.DateTimeOffset.instant(actual):
             return "offset"

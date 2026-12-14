@@ -53,7 +53,7 @@ def column(field: dict, key: bool, types: dict[str, str]) -> dict:
     return col
 
 
-def wire_value(col: dict, value: object, *, legacy: bool) -> str | None:
+def wire_value(col: dict, value: object, *, legacy: bool, fractional_limit: int = 6) -> str | None:
     """Validate one wire value and retain its comparison spelling in the private spool."""
     if value is None:
         if not col["nullable"]:
@@ -73,7 +73,7 @@ def wire_value(col: dict, value: object, *, legacy: bool) -> str | None:
         text = str(value)
         if not number.is_finite() or (number.is_zero() and number.is_signed()):
             widen(col, "Special decimal spelling preserved as text.")
-        elif col["type"].startswith(("numeric", "decimal(")):
+        elif col["type"].startswith(("numeric", "decimal(", "NUMBER(")):
             size = re.findall(r"\d+", col["type"])
             scale = max(0, -int(number.as_tuple().exponent))
             whole = max(0, number.adjusted() + 1) if number else 0
@@ -99,7 +99,9 @@ def wire_value(col: dict, value: object, *, legacy: bool) -> str | None:
                 and not 1 <= edm.DateTimeOffset.instant(text)[0] <= 9999
             ):
                 widen(col, "UTC conversion outside portable driver range.")
-            if fraction and len(fraction[1]) > min(6, int(col["facets"].get("Precision", "6"))):
+            if fraction and len(fraction[1]) > min(
+                fractional_limit, int(col["facets"].get("Precision", str(fractional_limit)))
+            ):
                 widen(col, "Observed timestamp requires greater precision.")
     elif issubclass(primitive, edm.Floating):
         converted = primitive.to_sql(str(value))

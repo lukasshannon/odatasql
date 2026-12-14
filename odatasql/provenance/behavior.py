@@ -297,6 +297,7 @@ def replay(
     sqlite: bool = False,
     postgresql: bool = False,
     mysql: bool = False,
+    oracle: bool = False,
 ) -> list[dict]:
     """Replay predicates against actual target defaults, independently of data fidelity."""
     results = []
@@ -317,13 +318,25 @@ def replay(
                 if code == "timestamp"
                 else TESTS[code][2]
             )
+        if oracle:
+            predicate = (
+                "TIMESTAMP '2020-01-01 00:00:00.0000001' > TIMESTAMP '2020-01-01 00:00:00'"
+                if code == "timestamp"
+                else TESTS[code][2]
+            )
         actual = None
         if predicate:
-            cursor.execute(f"SELECT CASE WHEN {predicate} THEN 1 ELSE 0 END")
+            cursor.execute(
+                f"SELECT CASE WHEN {predicate} THEN 1 ELSE 0 END" + (" FROM dual" if oracle else "")
+            )
             actual = bool(cursor.fetchone()[0])
         results.append({"id": code, "source": item["result"], "target": actual})
     if evidence["nulls_first"] is not None:
-        cursor.execute("SELECT v FROM (SELECT NULL AS v UNION ALL SELECT 'x') AS t ORDER BY v ASC")
+        cursor.execute(
+            "SELECT v FROM (SELECT CAST(NULL AS VARCHAR2(1)) v FROM dual UNION ALL SELECT 'x' FROM dual) ORDER BY v ASC"
+            if oracle
+            else "SELECT v FROM (SELECT NULL AS v UNION ALL SELECT 'x') AS t ORDER BY v ASC"
+        )
         first = cursor.fetchone()[0]
         results.append(
             {"id": "nulls_first", "source": evidence["nulls_first"], "target": first is None}

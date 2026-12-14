@@ -44,6 +44,19 @@ odatasql detect capture --engine sqlserver --dialect postgresql
 
 Detection works offline. It ranks possible databases and frameworks separately, explains conflicting evidence and marks SQLite as a fallback when the source is unclear. Use `--engine` to override the source and `--dialect` to plan a target. Compilation and population still produce SQLite. Look for `provenance` in `mapping.json` and the population report, or **Engine provenance** in the schema documentation. [Scoring, CLI options and privacy](docs/detection.md)
 
+## Oracle snapshots
+
+Install from source for Oracle support. Offline generation works without the optional driver.
+
+```sh
+python -m pip install ".[oracle]"
+odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect oracle --schema messages --out build/oracle
+odatasql load build/oracle --prompt-connection
+odatasql verify build/oracle --prompt-connection
+```
+
+Use a dedicated empty Oracle schema owned by MESSAGES. At the hidden prompt, supply a URI like `oracle+tcps://messages:password@db.example:2484/service`. Oracle commits DDL separately. Read the [Oracle guide](docs/oracle.md) for privileges, empty values, recovery and disposable tests.
+
 ## MySQL and MariaDB snapshots
 
 Install from source. The base package can generate SQL offline. The optional MySQL driver supports both MySQL 8.4 and MariaDB 11.4.

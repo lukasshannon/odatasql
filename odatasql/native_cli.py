@@ -30,7 +30,15 @@ def main(command: str, argv: Sequence[str]) -> None:
         parser.add_argument("--engine", choices=ENGINES)
         parser.add_argument(
             "--dialect",
-            choices=("sqlite", "sqlserver", "azure-sql", "postgresql", "mysql", "mariadb"),
+            choices=(
+                "sqlite",
+                "sqlserver",
+                "azure-sql",
+                "postgresql",
+                "mysql",
+                "mariadb",
+                "oracle",
+            ),
         )
         parser.add_argument("--schema", default="odata", help="new native schema")
         parser.add_argument(
