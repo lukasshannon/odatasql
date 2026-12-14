@@ -18,7 +18,23 @@
             "MaxLength": "40"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.String",
+            "encode": "odatasql.edm.String.to_sql",
+            "decode": "odatasql.edm.String.from_sql",
+            "canonical_key": false,
+            "format": "text",
+            "unicode": true,
+            "normalization": "none",
+            "padding": "preserve",
+            "fixed_length": false,
+            "effective_facets": {
+              "MaxLength": "40"
+            }
+          }
         }
       },
       "abstract": true,
@@ -52,7 +68,23 @@
             "MaxLength": "40"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.String",
+            "encode": "odatasql.edm.String.to_sql",
+            "decode": "odatasql.edm.String.from_sql",
+            "canonical_key": false,
+            "format": "text",
+            "unicode": true,
+            "normalization": "none",
+            "padding": "preserve",
+            "fixed_length": false,
+            "effective_facets": {
+              "MaxLength": "40"
+            }
+          }
         },
         "Amount": {
           "column": "Amount",
@@ -67,7 +99,24 @@
           "required": false,
           "notes": [
             "Bind base-ten text from odatasql.edm.Decimal.to_sql() to preserve every digit. SQLite text ordering is lexical. For numeric ordering, call odatasql.sqlite.decimals.register_decimal_operations(connection) and use COLLATE ODATA_DECIMAL."
-          ]
+          ],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.Decimal",
+            "encode": "odatasql.edm.Decimal.to_sql",
+            "decode": "odatasql.edm.Decimal.from_sql",
+            "canonical_key": false,
+            "format": "decimal-string",
+            "radix": 10,
+            "ordering": "lexical",
+            "scale_preserved": true,
+            "special_values": [],
+            "effective_facets": {
+              "Precision": "12",
+              "Scale": "3"
+            }
+          }
         },
         "State": {
           "column": "State",
@@ -81,6 +130,17 @@
           },
           "required": true,
           "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "enum-integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          },
           "enumeration": "Example.State",
           "underlying_type": "Edm.Int32"
         },
@@ -94,7 +154,18 @@
             "DefaultValue": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Boolean",
+            "encode": "odatasql.edm.Boolean.to_sql",
+            "decode": "odatasql.edm.Boolean.from_sql",
+            "canonical_key": false,
+            "format": "boolean",
+            "false": 0,
+            "true": 1
+          }
         },
         "Details/Label": {
           "column": "Details__Label",
@@ -107,6 +178,19 @@
           },
           "required": false,
           "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.String",
+            "encode": "odatasql.edm.String.to_sql",
+            "decode": "odatasql.edm.String.from_sql",
+            "canonical_key": false,
+            "format": "text",
+            "unicode": true,
+            "normalization": "none",
+            "padding": "preserve",
+            "fixed_length": false
+          },
           "presence_column": "Details__present",
           "required_when_present": false
         }
@@ -214,7 +298,18 @@
             "Nullable": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         },
         "ItemId": {
           "column": "ItemId",
@@ -226,7 +321,20 @@
             "Nullable": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.String",
+            "encode": "odatasql.edm.String.to_sql",
+            "decode": "odatasql.edm.String.from_sql",
+            "canonical_key": false,
+            "format": "text",
+            "unicode": true,
+            "normalization": "none",
+            "padding": "preserve",
+            "fixed_length": false
+          }
         }
       },
       "set_column": "@set",
@@ -275,7 +383,18 @@
             "Nullable": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         },
         "Other.Comment.Purchase_@set": {
           "column": "Other.Comment.Purchase_@set",
@@ -286,7 +405,20 @@
             "Type": "Edm.String"
           },
           "required": false,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.String",
+            "encode": "odatasql.edm.String.to_sql",
+            "decode": "odatasql.edm.String.from_sql",
+            "canonical_key": false,
+            "format": "text",
+            "unicode": true,
+            "normalization": "none",
+            "padding": "preserve",
+            "fixed_length": false
+          }
         },
         "Other.Comment.Purchase_Id": {
           "column": "Other.Comment.Purchase_Id",
@@ -297,7 +429,18 @@
             "Type": "Edm.Int32"
           },
           "required": false,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         }
       },
       "write_tables": [
@@ -530,7 +673,20 @@
             "Nullable": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "TEXT",
+            "primitive": "Edm.String",
+            "encode": "odatasql.edm.String.to_sql",
+            "decode": "odatasql.edm.String.from_sql",
+            "canonical_key": false,
+            "format": "text",
+            "unicode": true,
+            "normalization": "none",
+            "padding": "preserve",
+            "fixed_length": false
+          }
         }
       },
       "columns": {
@@ -1175,6 +1331,670 @@
       }
     ]
   },
+  "source": {
+    "version": "1.0",
+    "documents": [
+      {
+        "sha256": "a16eb10d4a5fbdc65df6f5739ead93edf5609a1121dd1062972e870a5fffca90",
+        "edmx_namespace": "http://docs.oasis-open.org/odata/ns/edmx",
+        "edmx_version": "4.0",
+        "protocol": {
+          "ODataVersion": "4.0"
+        },
+        "namespace_declarations": [
+          {
+            "prefix": "edmx",
+            "uri": "http://docs.oasis-open.org/odata/ns/edmx",
+            "scope": 0
+          },
+          {
+            "prefix": "e",
+            "uri": "http://docs.oasis-open.org/odata/ns/edm",
+            "scope": 4
+          },
+          {
+            "prefix": "",
+            "uri": "http://docs.oasis-open.org/odata/ns/edm",
+            "scope": 32
+          }
+        ],
+        "schemas": [
+          {
+            "node": 4,
+            "namespace": "Example",
+            "alias": "E",
+            "edm_namespace": "http://docs.oasis-open.org/odata/ns/edm",
+            "version": null
+          },
+          {
+            "node": 32,
+            "namespace": "Other",
+            "alias": null,
+            "edm_namespace": "http://docs.oasis-open.org/odata/ns/edm",
+            "version": null
+          }
+        ],
+        "entity_containers": [
+          {
+            "node": 28,
+            "namespace": "Example",
+            "name": "Service",
+            "attributes": {
+              "Name": "Service"
+            }
+          }
+        ],
+        "nodes": [
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edmx}Edmx",
+            "attributes": {
+              "Version": "4.0"
+            },
+            "children": [
+              1,
+              3
+            ],
+            "text": "\n  "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edmx}Reference",
+            "attributes": {
+              "Uri": "https://metadata.invalid/core.xml"
+            },
+            "children": [
+              2
+            ],
+            "text": "\n    ",
+            "tail": "\n  "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edmx}Include",
+            "attributes": {
+              "Namespace": "Org.OData.Core.V1",
+              "Alias": "Core"
+            },
+            "children": [],
+            "tail": "\n  "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edmx}DataServices",
+            "attributes": {},
+            "children": [
+              4,
+              32
+            ],
+            "text": "\n    ",
+            "tail": "\n"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Schema",
+            "attributes": {
+              "Namespace": "Example",
+              "Alias": "E"
+            },
+            "children": [
+              5,
+              9,
+              16,
+              23,
+              25,
+              28
+            ],
+            "text": "\n      ",
+            "tail": "\n    ",
+            "target": "Example"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntityType",
+            "attributes": {
+              "Name": "Record",
+              "Abstract": "true"
+            },
+            "children": [
+              6,
+              8
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.Record"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Key",
+            "attributes": {},
+            "children": [
+              7
+            ],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}PropertyRef",
+            "attributes": {
+              "Name": "Id"
+            },
+            "children": [],
+            "target": "Example.Record/$Key/Id"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Id",
+              "Type": "Edm.String",
+              "Nullable": "false",
+              "MaxLength": "40"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Example.Record/Id"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntityType",
+            "attributes": {
+              "Name": "Item",
+              "BaseType": "E.Record",
+              "OpenType": "true"
+            },
+            "children": [
+              10,
+              11,
+              12,
+              13,
+              14,
+              15
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.Item",
+            "annotations": {
+              "attributes": [],
+              "elements": [
+                10
+              ]
+            }
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Annotation",
+            "attributes": {
+              "Term": "Core.Description",
+              "String": "A catalog item."
+            },
+            "children": [],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Amount",
+              "Type": "Edm.Decimal",
+              "Precision": "12",
+              "Scale": "3"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Item/Amount"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "State",
+              "Type": "E.State",
+              "Nullable": "false",
+              "DefaultValue": "Open"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Item/State"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Details",
+              "Type": "E.Details"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Item/Details"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Tags",
+              "Type": "Collection(Edm.String)",
+              "Nullable": "false"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Item/Tags"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}NavigationProperty",
+            "attributes": {
+              "Name": "Purchases",
+              "Type": "Collection(E.Purchase)",
+              "Partner": "Item"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Example.Item/Purchases"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntityType",
+            "attributes": {
+              "Name": "Purchase"
+            },
+            "children": [
+              17,
+              19,
+              20,
+              21
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.Purchase"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Key",
+            "attributes": {},
+            "children": [
+              18
+            ],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}PropertyRef",
+            "attributes": {
+              "Name": "Id"
+            },
+            "children": [],
+            "target": "Example.Purchase/$Key/Id"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Id",
+              "Type": "Edm.Int32",
+              "Nullable": "false"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Purchase/Id"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "ItemId",
+              "Type": "Edm.String",
+              "Nullable": "false"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Purchase/ItemId"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}NavigationProperty",
+            "attributes": {
+              "Name": "Item",
+              "Type": "E.Item",
+              "Partner": "Purchases",
+              "Nullable": "false"
+            },
+            "children": [
+              22
+            ],
+            "text": "\n          ",
+            "tail": "\n      ",
+            "target": "Example.Purchase/Item"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}ReferentialConstraint",
+            "attributes": {
+              "Property": "ItemId",
+              "ReferencedProperty": "Id"
+            },
+            "children": [],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}ComplexType",
+            "attributes": {
+              "Name": "Details"
+            },
+            "children": [
+              24
+            ],
+            "tail": "\n      ",
+            "target": "Example.Details"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Label",
+              "Type": "Edm.String",
+              "DefaultValue": "Standard"
+            },
+            "children": [],
+            "target": "Example.Details/Label"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EnumType",
+            "attributes": {
+              "Name": "State"
+            },
+            "children": [
+              26,
+              27
+            ],
+            "tail": "\n      ",
+            "target": "Example.State"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Member",
+            "attributes": {
+              "Name": "Open",
+              "Value": "1"
+            },
+            "children": [],
+            "target": "Example.State/Open"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Member",
+            "attributes": {
+              "Name": "Closed",
+              "Value": "2"
+            },
+            "children": [],
+            "target": "Example.State/Closed"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntityContainer",
+            "attributes": {
+              "Name": "Service"
+            },
+            "children": [
+              29,
+              30,
+              31
+            ],
+            "text": "\n        ",
+            "tail": "\n    ",
+            "target": "Example.Service"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntitySet",
+            "attributes": {
+              "Name": "Items",
+              "EntityType": "E.Item"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Service/Items"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntitySet",
+            "attributes": {
+              "Name": "Purchases",
+              "EntityType": "E.Purchase"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Service/Purchases"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Singleton",
+            "attributes": {
+              "Name": "CurrentPurchase",
+              "Type": "E.Purchase"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Example.Service/CurrentPurchase"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Schema",
+            "attributes": {
+              "Namespace": "Other"
+            },
+            "children": [
+              33
+            ],
+            "text": "\n      ",
+            "tail": "\n  ",
+            "target": "Other"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}EntityType",
+            "attributes": {
+              "Name": "Comment"
+            },
+            "children": [
+              34,
+              36,
+              37
+            ],
+            "text": "\n        ",
+            "tail": "\n    ",
+            "target": "Other.Comment"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Key",
+            "attributes": {},
+            "children": [
+              35
+            ],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}PropertyRef",
+            "attributes": {
+              "Name": "Id"
+            },
+            "children": [],
+            "target": "Other.Comment/$Key/Id"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}Property",
+            "attributes": {
+              "Name": "Id",
+              "Type": "Edm.Int32",
+              "Nullable": "false"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Other.Comment/Id"
+          },
+          {
+            "name": "{http://docs.oasis-open.org/odata/ns/edm}NavigationProperty",
+            "attributes": {
+              "Name": "Purchase",
+              "Type": "E.Purchase"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Other.Comment/Purchase"
+          }
+        ],
+        "annotation_counts": {
+          "{http://docs.oasis-open.org/odata/ns/edm}Annotation": 1
+        }
+      }
+    ],
+    "targets": {
+      "Example": [
+        {
+          "document": 0,
+          "node": 4
+        }
+      ],
+      "Example.Record": [
+        {
+          "document": 0,
+          "node": 5
+        }
+      ],
+      "Example.Record/$Key/Id": [
+        {
+          "document": 0,
+          "node": 7
+        }
+      ],
+      "Example.Record/Id": [
+        {
+          "document": 0,
+          "node": 8
+        }
+      ],
+      "Example.Item": [
+        {
+          "document": 0,
+          "node": 9
+        }
+      ],
+      "Example.Item/Amount": [
+        {
+          "document": 0,
+          "node": 11
+        }
+      ],
+      "Example.Item/State": [
+        {
+          "document": 0,
+          "node": 12
+        }
+      ],
+      "Example.Item/Details": [
+        {
+          "document": 0,
+          "node": 13
+        }
+      ],
+      "Example.Item/Tags": [
+        {
+          "document": 0,
+          "node": 14
+        }
+      ],
+      "Example.Item/Purchases": [
+        {
+          "document": 0,
+          "node": 15
+        }
+      ],
+      "Example.Purchase": [
+        {
+          "document": 0,
+          "node": 16
+        }
+      ],
+      "Example.Purchase/$Key/Id": [
+        {
+          "document": 0,
+          "node": 18
+        }
+      ],
+      "Example.Purchase/Id": [
+        {
+          "document": 0,
+          "node": 19
+        }
+      ],
+      "Example.Purchase/ItemId": [
+        {
+          "document": 0,
+          "node": 20
+        }
+      ],
+      "Example.Purchase/Item": [
+        {
+          "document": 0,
+          "node": 21
+        }
+      ],
+      "Example.Details": [
+        {
+          "document": 0,
+          "node": 23
+        }
+      ],
+      "Example.Details/Label": [
+        {
+          "document": 0,
+          "node": 24
+        }
+      ],
+      "Example.State": [
+        {
+          "document": 0,
+          "node": 25
+        }
+      ],
+      "Example.State/Open": [
+        {
+          "document": 0,
+          "node": 26
+        }
+      ],
+      "Example.State/Closed": [
+        {
+          "document": 0,
+          "node": 27
+        }
+      ],
+      "Example.Service": [
+        {
+          "document": 0,
+          "node": 28
+        }
+      ],
+      "Example.Service/Items": [
+        {
+          "document": 0,
+          "node": 29
+        }
+      ],
+      "Example.Service/Purchases": [
+        {
+          "document": 0,
+          "node": 30
+        }
+      ],
+      "Example.Service/CurrentPurchase": [
+        {
+          "document": 0,
+          "node": 31
+        }
+      ],
+      "Other": [
+        {
+          "document": 0,
+          "node": 32
+        }
+      ],
+      "Other.Comment": [
+        {
+          "document": 0,
+          "node": 33
+        }
+      ],
+      "Other.Comment/$Key/Id": [
+        {
+          "document": 0,
+          "node": 35
+        }
+      ],
+      "Other.Comment/Id": [
+        {
+          "document": 0,
+          "node": 36
+        }
+      ],
+      "Other.Comment/Purchase": [
+        {
+          "document": 0,
+          "node": 37
+        }
+      ]
+    }
+  },
+  "storage_version": "1.0",
   "input_sha256": {
     "metadata": "a16eb10d4a5fbdc65df6f5739ead93edf5609a1121dd1062972e870a5fffca90"
   },

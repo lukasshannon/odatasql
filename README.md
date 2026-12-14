@@ -97,6 +97,8 @@ Use a new database for the recipe. Enable `PRAGMA foreign_keys = ON` on each wri
 | [schema.md](examples/catalog-v4/recipe/schema.md) | Mermaid diagram of every generated table, view, column, primary key, and foreign key. Open it on GitHub or in a Markdown preview with Mermaid support. |
 | [schema.html](examples/catalog-v4/recipe/schema.html) | Standalone offline view. Each OData property links to its physical SQLite columns or tables, with nested members, inherited keys, navigation joins, and a diagram of the generated schema. |
 
+Open **Source** in the HTML or Markdown recipe to review versions, namespaces, containers and annotations. In `mapping.json`, use `source.targets` to find the original declarations and each property's `storage` to read its SQLite encoding. Keep the original XML files for byte-level details and review annotations before sharing a recipe. [Source metadata and storage guide](docs/source.md)
+
 The compiler and metadata inspector resolve XML elements by namespace. For example, an extension can attach a custom element named `Property` to a complex type. Only the EDM declaration contributes a column to SQLite and a property row to the HTML view. [CSDL annotation elements](https://learn.microsoft.com/en-us/openspecs/windows_protocols/mc-csdl/d51fd43f-1a10-4314-98da-7c1650086bc9)
 
 ## Documentation

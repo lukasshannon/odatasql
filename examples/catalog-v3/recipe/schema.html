@@ -151,6 +151,10 @@ footer {
 <header><h1>OData → SQLite</h1><a href="#physical">SQLite tables and keys ↓</a></header>
 <p>Follow each source property across to its storage. Select a SQL name to see its columns and keys.</p>
 <details><summary>SQLite connection settings</summary><p>Run these statements on every writing connection before starting a transaction.</p><pre><code>PRAGMA foreign_keys = 1;</code></pre></details>
+<details id="source"><summary>Source</summary><p>See <code>source.documents</code> and <code>source.targets</code> in <a href="mapping.json">mapping.json</a>.</p><h3>Document 0 · entry</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">EDMX 1.0 · http://schemas.microsoft.com/ado/2007/06/edmx
+Schema Example · EDM http://schemas.microsoft.com/ado/2009/11/edm · alias E
+Container Example.Service · Name=&quot;Service&quot;</pre><h3>Namespace declarations</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Node 0 · edmx = http://schemas.microsoft.com/ado/2007/06/edmx
+Node 2 · (default) = http://schemas.microsoft.com/ado/2009/11/edm</pre></details>
 <details id="feature-coverage"><summary>Per-feature coverage</summary>
 <p>Mapped storage identifies a destination. Enforcement is reported separately.</p>
 <details><summary>Enforced by SQLite (6)</summary><ul>

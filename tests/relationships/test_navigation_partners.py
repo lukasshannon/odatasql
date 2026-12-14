@@ -314,6 +314,7 @@ def test_default_legacy_roles_generate_the_same_recipe(tmp_path: Path) -> None:
     )
     actual = compile_recipe(xml, implicit)
     assert actual.pop("input_sha256") != expected.pop("input_sha256")
+    assert actual.pop("source") != expected.pop("source")
     assert actual == expected
     for file in ("schema.sql", "schema.html", "schema.md"):
         assert (explicit / file).read_bytes() == (implicit / file).read_bytes()

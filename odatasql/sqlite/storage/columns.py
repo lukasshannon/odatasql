@@ -31,6 +31,7 @@ from odatasql.edm import (
 )
 from odatasql.schema.namespaces import MODERN, edm_children
 from odatasql.sqlite import SQLiteValue
+from odatasql.sqlite.storage.description import describe_storage
 
 if TYPE_CHECKING:
     from odatasql.sqlite.model import Model
@@ -90,6 +91,7 @@ class Column:
     ascii_only: bool
     key_codec: str | None
     facets: dict[str, str]
+    storage: dict
 
     def definition(self, *, include_default: bool = True) -> str:
         """Render a column declaration with its nullability, checks, and optional default."""
@@ -268,4 +270,12 @@ def column(
         facets.get("Unicode") in ("false", "0"),
         key_codec,
         facets,
+        describe_storage(
+            primitive,
+            facets,
+            key_codec,
+            modern=prop.tag.startswith("{" + MODERN + "edm}"),
+            enumeration=enum is not None,
+            annotations=annotations,
+        ),
     )

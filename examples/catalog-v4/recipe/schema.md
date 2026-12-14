@@ -1,5 +1,27 @@
 # OData to SQLite
 
+## Source
+
+See `source.documents` and `source.targets` in [mapping.json](mapping.json).
+
+    Document 0 · entry
+    EDMX 4.0 · http://docs.oasis-open.org/odata/ns/edmx
+    ODataVersion="4.0"
+    Schema Example · EDM http://docs.oasis-open.org/odata/ns/edm · alias E
+    Schema Other · EDM http://docs.oasis-open.org/odata/ns/edm · alias none
+    Container Example.Service · Name="Service"
+
+    Namespace declarations
+    Node 0 · edmx = http://docs.oasis-open.org/odata/ns/edmx
+    Node 4 · e = http://docs.oasis-open.org/odata/ns/edm
+    Node 32 · (default) = http://docs.oasis-open.org/odata/ns/edm
+
+    Pass-through annotations by expanded name
+    1 × {http://docs.oasis-open.org/odata/ns/edm}Annotation
+
+    Example.Item · EntityType · node 9
+    {http://docs.oasis-open.org/odata/ns/edm}Annotation Term="Core.Description" String="A catalog item."
+
 | OData declaration (input) | SQLite storage (output) |
 |---|---|
 | Entity type <code>Example.Record</code> | Table <code>Record</code> |

@@ -17,7 +17,18 @@
             "Nullable": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         }
       },
       "write_tables": [
@@ -59,7 +70,18 @@
             "Nullable": "false"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         },
         "ItemId": {
           "column": "ItemId",
@@ -70,7 +92,18 @@
             "Type": "Edm.Int32"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         },
         "Example.Archive_Id": {
           "column": "Example.Archive_Id",
@@ -81,7 +114,18 @@
             "Type": "Edm.Int32"
           },
           "required": true,
-          "notes": []
+          "notes": [],
+          "storage": {
+            "dialect": "sqlite",
+            "declared_type": "INTEGER",
+            "primitive": "Edm.Int32",
+            "encode": "odatasql.edm.Int32.to_sql",
+            "decode": "odatasql.edm.Int32.from_sql",
+            "canonical_key": false,
+            "format": "integer",
+            "minimum": "-2147483648",
+            "maximum": "2147483647"
+          }
         }
       },
       "write_tables": [
@@ -471,6 +515,455 @@
       }
     ]
   },
+  "source": {
+    "version": "1.0",
+    "documents": [
+      {
+        "sha256": "6d5ec87476a2acbdaa1dd83ed9946a687c51e6906e88371d3f6bcfdc5341413f",
+        "edmx_namespace": "http://schemas.microsoft.com/ado/2007/06/edmx",
+        "edmx_version": "1.0",
+        "protocol": {},
+        "namespace_declarations": [
+          {
+            "prefix": "edmx",
+            "uri": "http://schemas.microsoft.com/ado/2007/06/edmx",
+            "scope": 0
+          },
+          {
+            "prefix": "",
+            "uri": "http://schemas.microsoft.com/ado/2009/11/edm",
+            "scope": 2
+          }
+        ],
+        "schemas": [
+          {
+            "node": 2,
+            "namespace": "Example",
+            "alias": "E",
+            "edm_namespace": "http://schemas.microsoft.com/ado/2009/11/edm",
+            "version": null
+          }
+        ],
+        "entity_containers": [
+          {
+            "node": 25,
+            "namespace": "Example",
+            "name": "Service",
+            "attributes": {
+              "Name": "Service"
+            }
+          }
+        ],
+        "nodes": [
+          {
+            "name": "{http://schemas.microsoft.com/ado/2007/06/edmx}Edmx",
+            "attributes": {
+              "Version": "1.0"
+            },
+            "children": [
+              1
+            ],
+            "text": "\n  "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2007/06/edmx}DataServices",
+            "attributes": {},
+            "children": [
+              2
+            ],
+            "text": "\n    ",
+            "tail": "\n"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Schema",
+            "attributes": {
+              "Namespace": "Example",
+              "Alias": "E"
+            },
+            "children": [
+              3,
+              8,
+              14,
+              22,
+              25
+            ],
+            "text": "\n      ",
+            "tail": "\n  ",
+            "target": "Example"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}EntityType",
+            "attributes": {
+              "Name": "Item"
+            },
+            "children": [
+              4,
+              6,
+              7
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.Item"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Key",
+            "attributes": {},
+            "children": [
+              5
+            ],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}PropertyRef",
+            "attributes": {
+              "Name": "Id"
+            },
+            "children": [],
+            "target": "Example.Item/$Key/Id"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Property",
+            "attributes": {
+              "Name": "Id",
+              "Type": "Edm.Int32",
+              "Nullable": "false"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Item/Id"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}NavigationProperty",
+            "attributes": {
+              "Name": "Purchases",
+              "Relationship": "E.ItemPurchases",
+              "FromRole": "Item",
+              "ToRole": "Purchase"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Example.Item/Purchases"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}EntityType",
+            "attributes": {
+              "Name": "Purchase"
+            },
+            "children": [
+              9,
+              11,
+              12,
+              13
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.Purchase"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Key",
+            "attributes": {},
+            "children": [
+              10
+            ],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}PropertyRef",
+            "attributes": {
+              "Name": "Id"
+            },
+            "children": [],
+            "target": "Example.Purchase/$Key/Id"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Property",
+            "attributes": {
+              "Name": "Id",
+              "Type": "Edm.Int32",
+              "Nullable": "false"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Purchase/Id"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Property",
+            "attributes": {
+              "Name": "ItemId",
+              "Type": "Edm.Int32"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Purchase/ItemId"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}NavigationProperty",
+            "attributes": {
+              "Name": "Item",
+              "Relationship": "E.ItemPurchases",
+              "FromRole": "Purchase",
+              "ToRole": "Item"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Example.Purchase/Item"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Association",
+            "attributes": {
+              "Name": "ItemPurchases"
+            },
+            "children": [
+              15,
+              16,
+              17
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.ItemPurchases"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}End",
+            "attributes": {
+              "Role": "Item",
+              "Type": "E.Item",
+              "Multiplicity": "1"
+            },
+            "children": [],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}End",
+            "attributes": {
+              "Role": "Purchase",
+              "Type": "E.Purchase",
+              "Multiplicity": "*"
+            },
+            "children": [],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}ReferentialConstraint",
+            "attributes": {},
+            "children": [
+              18,
+              20
+            ],
+            "text": "\n          ",
+            "tail": "\n      "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Principal",
+            "attributes": {
+              "Role": "Item"
+            },
+            "children": [
+              19
+            ],
+            "tail": "\n          "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}PropertyRef",
+            "attributes": {
+              "Name": "Id"
+            },
+            "children": [],
+            "target": "Example.ItemPurchases/$Key/Id"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Dependent",
+            "attributes": {
+              "Role": "Purchase"
+            },
+            "children": [
+              21
+            ],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}PropertyRef",
+            "attributes": {
+              "Name": "ItemId"
+            },
+            "children": [],
+            "target": "Example.ItemPurchases/$Key/ItemId"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}Association",
+            "attributes": {
+              "Name": "Archive"
+            },
+            "children": [
+              23,
+              24
+            ],
+            "text": "\n        ",
+            "tail": "\n      ",
+            "target": "Example.Archive"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}End",
+            "attributes": {
+              "Role": "Source",
+              "Type": "E.Purchase",
+              "Multiplicity": "1"
+            },
+            "children": [],
+            "tail": "\n        "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}End",
+            "attributes": {
+              "Role": "Copy",
+              "Type": "E.Purchase",
+              "Multiplicity": "0..1"
+            },
+            "children": [],
+            "tail": "\n      "
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}EntityContainer",
+            "attributes": {
+              "Name": "Service"
+            },
+            "children": [
+              26,
+              27
+            ],
+            "text": "\n        ",
+            "tail": "\n    ",
+            "target": "Example.Service"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}EntitySet",
+            "attributes": {
+              "Name": "Items",
+              "EntityType": "E.Item"
+            },
+            "children": [],
+            "tail": "\n        ",
+            "target": "Example.Service/Items"
+          },
+          {
+            "name": "{http://schemas.microsoft.com/ado/2009/11/edm}EntitySet",
+            "attributes": {
+              "Name": "Purchases",
+              "EntityType": "E.Purchase"
+            },
+            "children": [],
+            "tail": "\n      ",
+            "target": "Example.Service/Purchases"
+          }
+        ],
+        "annotation_counts": {}
+      }
+    ],
+    "targets": {
+      "Example": [
+        {
+          "document": 0,
+          "node": 2
+        }
+      ],
+      "Example.Item": [
+        {
+          "document": 0,
+          "node": 3
+        }
+      ],
+      "Example.Item/$Key/Id": [
+        {
+          "document": 0,
+          "node": 5
+        }
+      ],
+      "Example.Item/Id": [
+        {
+          "document": 0,
+          "node": 6
+        }
+      ],
+      "Example.Item/Purchases": [
+        {
+          "document": 0,
+          "node": 7
+        }
+      ],
+      "Example.Purchase": [
+        {
+          "document": 0,
+          "node": 8
+        }
+      ],
+      "Example.Purchase/$Key/Id": [
+        {
+          "document": 0,
+          "node": 10
+        }
+      ],
+      "Example.Purchase/Id": [
+        {
+          "document": 0,
+          "node": 11
+        }
+      ],
+      "Example.Purchase/ItemId": [
+        {
+          "document": 0,
+          "node": 12
+        }
+      ],
+      "Example.Purchase/Item": [
+        {
+          "document": 0,
+          "node": 13
+        }
+      ],
+      "Example.ItemPurchases": [
+        {
+          "document": 0,
+          "node": 14
+        }
+      ],
+      "Example.ItemPurchases/$Key/Id": [
+        {
+          "document": 0,
+          "node": 19
+        }
+      ],
+      "Example.ItemPurchases/$Key/ItemId": [
+        {
+          "document": 0,
+          "node": 21
+        }
+      ],
+      "Example.Archive": [
+        {
+          "document": 0,
+          "node": 22
+        }
+      ],
+      "Example.Service": [
+        {
+          "document": 0,
+          "node": 25
+        }
+      ],
+      "Example.Service/Items": [
+        {
+          "document": 0,
+          "node": 26
+        }
+      ],
+      "Example.Service/Purchases": [
+        {
+          "document": 0,
+          "node": 27
+        }
+      ]
+    }
+  },
+  "storage_version": "1.0",
   "input_sha256": {
     "metadata": "6d5ec87476a2acbdaa1dd83ed9946a687c51e6906e88371d3f6bcfdc5341413f"
   },

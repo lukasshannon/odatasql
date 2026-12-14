@@ -21,7 +21,10 @@ def recipe(prop: str, *, types: str = "", namespace: str = V3_EDM) -> tuple[str,
         <EntityType Name="Shipment"><Key><PropertyRef Name="Id"/></Key>
         <Property Name="Id" Type="Edm.Int32" Nullable="false"/>{prop}</EntityType></Schema></DataServices></Edmx>"""
     )
-    return compile_model(model, model.relationships())
+    sql, mapping = compile_model(model, model.relationships())
+    # Compare the interpreted recipe independently of the original collection syntax.
+    mapping.pop("source")
+    return sql, mapping
 
 
 def spellings(item: str, facets: str) -> tuple[str, str]:

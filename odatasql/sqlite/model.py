@@ -255,6 +255,7 @@ class Model:
         captured: Mapping[str, bytes | str] | None = None,
     ) -> None:
         self.documents: dict[str, Document] = {}
+        self.source_inputs: list[tuple[bytes | str, Mapping[str, str]]] = []
         self.schema_sources: dict[str, str] = {}
         root = parse_metadata(content, metadata_uri)
         self.annotations = []
@@ -300,6 +301,11 @@ class Model:
                 self.missing_sources = {
                     item["namespace"]: item["uri"] for item in self.unresolved_includes
                 }
+            self.source_inputs.extend(
+                (available[uri], documents[uri].aliases)
+                for uri in sorted(documents)
+                if uri != metadata_uri
+            )
             self.documents = documents
             self.schema_sources = owners
         else:
@@ -321,6 +327,7 @@ class Model:
                 if len(targets) == 1
             }
             self.index_aliases.update(self.aliases)
+        self.source_inputs.insert(0, (content, self.index_aliases))
         self.schemas = list(schema_versions)
         self.type_versions = {
             element: version

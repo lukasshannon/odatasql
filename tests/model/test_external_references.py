@@ -284,6 +284,9 @@ def test_diamond_references_produce_identical_recipes_and_keep_transitive_declar
         assert (
             report["input_sha256"].pop("metadata") == hashlib.sha256(entry.read_bytes()).hexdigest()
         )
+        # Entry references retain their original order. Linked documents stay identical.
+        entry_facts = report["source"]["documents"].pop(0)
+        assert entry_facts["sha256"] == hashlib.sha256(entry.read_bytes()).hexdigest()
         outputs.append(((out / "schema.sql").read_bytes(), report))
     assert outputs[0] == outputs[1]
     sql, report = outputs[0]

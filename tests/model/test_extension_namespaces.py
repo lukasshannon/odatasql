@@ -16,6 +16,8 @@ from odatasql.sqlite.render.html_view import schema_html
 def artifacts(model: Model) -> tuple[str, MappingReport, str]:
     """Render the SQL, property index, and HTML from the compiled model."""
     sql, mapping = compile_model(model, model.relationships())
+    # Only the original XML inventory should differ when adding extension elements.
+    mapping.pop("source")
     with closing(sqlite3.connect(":memory:")) as db:
         db.row_factory = sqlite3.Row
         db.executescript(sql)

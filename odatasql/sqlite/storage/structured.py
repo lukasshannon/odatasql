@@ -40,6 +40,7 @@ class StructuredValue(TypedDict):
     type: str
     open_type: NotRequired[bool]
     srid: NotRequired[str]
+    storage: NotRequired[dict]
     presence_column: NotRequired[str]
     parent_presence_column: NotRequired[str]
     type_column: NotRequired[str]
@@ -475,6 +476,14 @@ def expand_properties(
             table.structured_values.append(value_mapping)
             if point_type is not None:
                 value_mapping["srid"] = point_type.srid_facet(facets)
+                value_mapping["storage"] = {
+                    "dialect": "sqlite",
+                    "format": "coordinate-columns",
+                    "primitive": point_type.edm_name,
+                    "srid": value_mapping["srid"],
+                    "encode": f"odatasql.edm.{point_type.__name__}.to_sql",
+                    "decode": f"odatasql.edm.{point_type.__name__}.from_sql",
+                }
             parent_guard = guard
             if parent_guard:
                 value_mapping["parent_presence_column"] = parent_guard

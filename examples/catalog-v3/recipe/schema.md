@@ -1,5 +1,18 @@
 # OData to SQLite
 
+## Source
+
+See `source.documents` and `source.targets` in [mapping.json](mapping.json).
+
+    Document 0 · entry
+    EDMX 1.0 · http://schemas.microsoft.com/ado/2007/06/edmx
+    Schema Example · EDM http://schemas.microsoft.com/ado/2009/11/edm · alias E
+    Container Example.Service · Name="Service"
+
+    Namespace declarations
+    Node 0 · edmx = http://schemas.microsoft.com/ado/2007/06/edmx
+    Node 2 · (default) = http://schemas.microsoft.com/ado/2009/11/edm
+
 | OData declaration (input) | SQLite storage (output) |
 |---|---|
 | Entity type <code>Example.Item</code> | Table <code>Item</code> |

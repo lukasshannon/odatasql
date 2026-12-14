@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from html import escape
 
+from odatasql.provenance.render import annotation_details, source_html
 from odatasql.sqlite import MappingReport
 from odatasql.sqlite.model import Model
 from odatasql.sqlite.render.diagram import (
@@ -619,6 +620,7 @@ def schema_html(db: sqlite3.Connection, model: Model | None, report: MappingRepo
             "<p>Run these statements on every writing connection before starting a transaction.</p>"
             f"<pre>{code(settings)}</pre></details>"
         )
+    lines.append(source_html(report))
     lines.extend(missing_inputs(report))
     lines.extend(feature_coverage_view(report, objects))
     lines.extend(allowed_value_coverage(report, objects))
@@ -651,7 +653,13 @@ def schema_html(db: sqlite3.Connection, model: Model | None, report: MappingRepo
     remaining = {entity: dict(fields) for entity, fields in choices.get("fields", {}).items()}
     if model is not None:
         for group, rows in PropertyMappings(model, report).groups():
-            lines.append(f'<tbody><tr><th scope="rowgroup" colspan="2">{escape(group)}</th></tr>')
+            details = annotation_details(report, group)
+            heading = (
+                f'<th scope="rowgroup">{escape(group)}</th><th>{details}</th>'
+                if details
+                else f'<th scope="rowgroup" colspan="2">{escape(group)}</th>'
+            )
+            lines.append(f"<tbody><tr>{heading}</tr>")
             for row in rows:
                 targets = "".join(objects.link(*target) for target in row.targets)
                 if choice := remaining.get(group, {}).pop(row.source, None):
@@ -696,7 +704,7 @@ def schema_html(db: sqlite3.Connection, model: Model | None, report: MappingRepo
                     targets += "<small>" + escape(row.note) + "</small>"
                 label = f"{row.source} ({row.occurrence})" if row.occurrence else row.source
                 lines.append(
-                    f"<tr><td>{code(label)}<small>{escape(row.edm_type)}</small></td>"
+                    f"<tr><td>{code(label)}<small>{escape(row.edm_type)}</small>{annotation_details(report, row.declaration)}</td>"
                     f"<td>{targets or 'No physical storage in this recipe.'}</td></tr>"
                 )
             lines.append("</tbody>")

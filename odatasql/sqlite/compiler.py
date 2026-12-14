@@ -10,6 +10,7 @@ from functools import cached_property
 from itertools import chain, pairwise
 from xml.etree.ElementTree import Element
 
+from odatasql.provenance.source import source_report
 from odatasql.schema.namespaces import edm_child, edm_children
 from odatasql.sqlite.coverage import ColumnEvidence, feature_coverage
 from odatasql.sqlite.navigation.bindings import ResolvedBinding
@@ -898,6 +899,7 @@ def render_schema(
                     "facets": prop.attrib,
                     "required": required,
                     "notes": descriptor.notes,
+                    "storage": descriptor.storage,
                 }
                 annotation = (
                     "{http://schemas.microsoft.com/ado/2009/02/edm/annotation}StoreGeneratedPattern"
@@ -1434,4 +1436,6 @@ def compile_model(
     )
     if strict:
         require_strict_coverage(model, report)
+    report["source"] = source_report(model.source_inputs)
+    report["storage_version"] = "1.0"
     return sql, report

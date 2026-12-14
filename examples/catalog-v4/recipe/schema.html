@@ -151,6 +151,13 @@ footer {
 <header><h1>OData → SQLite</h1><a href="#physical">SQLite tables and keys ↓</a></header>
 <p>Follow each source property across to its storage. Select a SQL name to see its columns and keys.</p>
 <details><summary>SQLite connection settings</summary><p>Run these statements on every writing connection before starting a transaction.</p><pre><code>PRAGMA foreign_keys = 1;</code></pre></details>
+<details id="source"><summary>Source</summary><p>See <code>source.documents</code> and <code>source.targets</code> in <a href="mapping.json">mapping.json</a>.</p><h3>Document 0 · entry</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">EDMX 4.0 · http://docs.oasis-open.org/odata/ns/edmx
+ODataVersion=&quot;4.0&quot;
+Schema Example · EDM http://docs.oasis-open.org/odata/ns/edm · alias E
+Schema Other · EDM http://docs.oasis-open.org/odata/ns/edm · alias none
+Container Example.Service · Name=&quot;Service&quot;</pre><h3>Namespace declarations</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">Node 0 · edmx = http://docs.oasis-open.org/odata/ns/edmx
+Node 4 · e = http://docs.oasis-open.org/odata/ns/edm
+Node 32 · (default) = http://docs.oasis-open.org/odata/ns/edm</pre><h3>Pass-through annotations by expanded name</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">1 × {http://docs.oasis-open.org/odata/ns/edm}Annotation</pre><h3>Example.Item · EntityType · node 9</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{http://docs.oasis-open.org/odata/ns/edm}Annotation Term=&quot;Core.Description&quot; String=&quot;A catalog item.&quot;</pre></details>
 <details><summary>Missing schema inputs</summary><p>Supply each missing document with <code>--reference URI FILE</code> and compile again to include its selected declarations.</p><ul>
 <li><code>https://metadata.invalid/core.xml</code> · Namespace <code>Org.OData.Core.V1</code> (referenced by <code>$metadata</code>)</li>
 </ul></details>
@@ -212,7 +219,7 @@ footer {
 <tr><td><code>Example.Record</code><small>Entity type</small></td><td><a href="#t6"><code>Record</code></a></td></tr>
 <tr><td><code>Id</code><small>Edm.String · Nullable=false · MaxLength=40</small></td><td><a href="#t6-c0"><code>Record.Id · TEXT</code></a></td></tr>
 </tbody>
-<tbody><tr><th scope="rowgroup" colspan="2">Example.Item</th></tr>
+<tbody><tr><th scope="rowgroup">Example.Item</th><th><details><summary>Source annotations</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{http://docs.oasis-open.org/odata/ns/edm}Annotation Term=&quot;Core.Description&quot; String=&quot;A catalog item.&quot;</pre></details></th></tr>
 <tr><td><code>Example.Item</code><small>Entity type</small></td><td><a href="#t6"><code>Record</code></a><a href="#t3"><code>Item</code></a></td></tr>
 <tr><td><code>Id</code><small>Edm.String · Nullable=false · MaxLength=40</small></td><td><a href="#t6-c0"><code>Record.Id · TEXT</code></a><a href="#t3-c0"><code>Item.Id · TEXT</code></a><small>Inherited from Example.Record.</small></td></tr>
 <tr><td><code>Amount</code><small>Edm.Decimal · Precision=12 · Scale=3</small></td><td><a href="#t3-c1"><code>Item.Amount · TEXT</code></a><small>Bind base-ten text from odatasql.edm.Decimal.to_sql() to preserve every digit. SQLite text ordering is lexical. For numeric ordering, call odatasql.sqlite.decimals.register_decimal_operations(connection) and use COLLATE ODATA_DECIMAL.</small></td></tr>
