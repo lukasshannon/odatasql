@@ -937,8 +937,10 @@ def test_report_timing_separates_pacing_retry_wait_and_response(
 
 
 def test_progress_callback_orders_pages_retries_and_check_phase(
-    wire: Callable, tmp_path: Path
+    wire: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Real fractional seconds can contain the key prefix checked below.
+    monkeypatch.setattr("time.perf_counter", lambda: 10.0)
     wire(
         METADATA,
         {
