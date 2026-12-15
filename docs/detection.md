@@ -26,6 +26,8 @@ odatasql compile capture --engine sqlserver --dialect sqlite --out recipe
 - `compile` always generates SQLite. It accepts `--engine` for provenance and only `sqlite` for `--dialect`. Read `mapping.json` → `provenance` and **Engine provenance** in `schema.md` or `schema.html`. The four recipe filenames, SQL and storage conventions are unchanged.
 - `populate` and `fetch` include an updated assessment in the completed database's sibling `.report.json`. This includes signals from actual page reads. It leaves the original capture and any earlier recipe unchanged. The accessibility check `populate --probe` retains its existing purpose.
 
+During reconstruction, `target_policy` is `explicit` for a requested dialect and `follow-source` for automatic selection. If subsequent traffic changes the source assessment, `initial-source` records that generation kept the original automatic target. The `overrides` fields contain only user choices. Legacy SQLite commands use `sqlite-workflow`.
+
 The JSON keeps `detected_engine` separate from `source_engine`, `target_dialect`, `target_policy` and `overrides`. A selected source has status `observed`, `inferred`, `defaulted` or `overridden`. An observed product means the metadata explicitly named it. Even that declaration may be out of date. Check `engine_candidates` and `framework_candidates` for alternatives, weights and references to supporting or conflicting evidence. The independent `framework` decision may be unknown. No framework contributes points to a database simply because they are often deployed together.
 
 ## Evidence and scoring, version 1.0

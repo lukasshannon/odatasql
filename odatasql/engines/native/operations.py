@@ -1,6 +1,5 @@
 """Select the loader from the generated recipe, never from a connection string."""
 
-import json
 from pathlib import Path
 
 from ..hana import database as hana
@@ -12,13 +11,17 @@ from ..postgresql import database as postgres
 from ..postgresql.container import trial as postgres_trial
 from ..sqlserver import database as sqlserver
 from ..sqlserver.container import trial as sqlserver_trial
+from .artifacts import check_files, read_plan
 
 
-def dialect(directory: Path) -> str:
+def dialect(directory: Path, *, check: bool = False) -> str:
     """Reject non-native inputs before contacting a server."""
-    value = json.loads((directory / "mapping.json").read_bytes()).get("dialect")
+    plan = read_plan(directory)
+    value = plan["dialect"]
     if value not in ("postgresql", "sqlserver", "azure-sql", "mysql", "mariadb", "oracle", "hana"):
         raise ValueError("Expected a supported native recipe.")
+    if check:
+        check_files(directory, plan)
     return value
 
 
@@ -37,7 +40,7 @@ def database(directory: Path, connection: str, *, load: bool = False) -> dict:
 
 def trial(directory: Path, *, accept_eula: bool = False) -> dict:
     """Start a temporary local database of the recipe's target dialect."""
-    engine = dialect(directory)
+    engine = dialect(directory, check=True)
     if engine in ("mysql", "mariadb"):
         return mysql_trial(directory, engine)
     if engine == "postgresql":

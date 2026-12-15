@@ -1,6 +1,8 @@
 # odatasql
 
-Generate SQLite tables from OData XML metadata. The compiler runs offline and accepts either an EDMX file or a directory produced by the optional capture command.
+Turn an OData model into typed relational tables, keys and relationships. Generate SQL offline from an EDMX file or capture. With an authorized service, you can also extract records and verify the resulting database.
+
+**Using the published v1.2.1 wheel?** It supports the original SQLite workflow. [Install from source](#install-from-source) for engine detection, provenance, behavioral probes and native reconstruction. See the [migration guide](docs/migration.md) before changing existing pipelines.
 
 ## Supported scope
 
@@ -31,6 +33,26 @@ python -m venv .venv
 ```
 
 Activate the environment with `.venv/Scripts/Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux. Then run `python -m pip install .`. The separate SQLite CLI is useful for running the sample queries.
+
+## Choose a workflow
+
+| Goal | Command | Output |
+|---|---|---|
+| Preserve the original SQLite layout | `compile`, `populate` or `fetch` | SQLite recipe or populated database |
+| Inspect source evidence without reading records | `detect` | Ranked engines and frameworks, confidence and reasons |
+| Keep storage evidence in SQLite | `reconstruct --dialect sqlite` | Enriched schema and reports, plus `data.sqlite` with `--with-data` |
+| Generate a native database | `reconstruct --dialect TARGET` | SQL scripts, mapping and provenance for the selected target |
+| Check a trusted native snapshot | `load` then `verify` | Catalog checks, row and cell comparisons and optional behavior differences |
+
+For a first offline run, generate a PostgreSQL snapshot from the bundled rows. No database or driver is needed for this step.
+
+```sh
+odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect postgresql --out build/messages
+```
+
+Open `build/messages/schema.html`. The native mapping lists each column's proposed and final type, source declarations, evidence, alternatives and limitations. `source_store` distinguishes observed, conflicting and unknown store types. Review `unresolved_relationships` and the verification report before relying on inferred joins. Keep the whole folder private. Scripts and `values.jsonl` contain recoverable data. Checksums detect changes but cannot establish who produced a recipe.
+
+[Reconstruction commands, artifacts and limitations](docs/migration.md) · [Source and storage fields](docs/source.md) · [Integration tests](docs/development.md#cross-engine-checks)
 
 ## Identify the source database
 

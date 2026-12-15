@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 from collections.abc import Iterator
 from datetime import timedelta, timezone
 from decimal import Decimal
@@ -13,7 +12,7 @@ from typing import Any
 from odatasql import edm
 from odatasql.provenance.behavior import replay
 
-from ..native.artifacts import FILES, digest, write_verification
+from ..native.artifacts import check_files, read_plan, write_verification
 from ..native.comparison import compare
 from .profile import PostgreSQLProfile, names
 
@@ -183,14 +182,12 @@ def driver() -> Any:
 
 def database(directory: Path, connection: str, *, load: bool = False) -> dict:
     """Load trusted artifacts once and commit only after successful verification."""
-    pg = driver()
-    plan = json.loads((directory / "mapping.json").read_bytes())
+    plan = read_plan(directory)
     profile = PostgreSQLProfile(plan["schema"])
     if plan["dialect"] != "postgresql":
         raise ValueError("Expected a PostgreSQL recipe.")
-    for file in FILES:
-        if digest(directory / file) != plan["sha256"][file]:
-            raise ValueError(f"{file} differs from the generated recipe.")
+    check_files(directory, plan)
+    pg = driver()
     phase = "connection"
     try:
         with pg.connect(connection, connect_timeout=15) as db:

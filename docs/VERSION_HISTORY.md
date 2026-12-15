@@ -1,5 +1,9 @@
 # Version history
 
+## Unreleased
+
+Source metadata, storage decisions and engine evidence are available alongside SQLite recipes. The new `detect`, `reconstruct`, `load` and `verify` commands support independent source and target choices, optional behavioral probes and verified snapshots. [Migration and compatibility](migration.md)
+
 ## 1.2.1
 
 Recipes now report per-feature coverage in `mapping.json` and `schema.html`. Compile with `--strict` to reject covered enforcement gaps. Errors identify each declaration path and why it cannot be enforced. [Strict compilation](storage.md#strict-compilation)

@@ -8,6 +8,8 @@ from decimal import Decimal
 
 from odatasql import edm
 
+from .declarations import STORE_NAMES
+
 
 def widen(col: dict, reason: str, kind: str = "text") -> None:
     """Switch the entire column before emitting any SQL, including earlier records."""
@@ -23,10 +25,10 @@ def column(field: dict, key: bool, types: dict[str, str]) -> dict:
     facets = {**field["facets"], **storage.get("effective_facets", {})}
     hints = sorted(
         {
-            v
+            v.strip()
             for k, v in facets.items()
-            if k.rsplit("}", 1)[-1].lower()
-            in {"storetype", "storetypename", "columntype", "databasetype", "dbtype"}
+            if v.strip()
+            if k.rsplit("}", 1)[-1].lower() in STORE_NAMES
         }
     )
     col: dict = {
@@ -47,7 +49,7 @@ def column(field: dict, key: bool, types: dict[str, str]) -> dict:
     }
     if "enumeration" in field:
         col["enum"] = field["enumeration"]
-    for k in ("Precision", "Scale", "MaxLength", "FixedLength", "ConcurrencyMode"):
+    for k in ("Precision", "Scale", "MaxLength", "FixedLength", "Unicode", "ConcurrencyMode"):
         if k in facets:
             col["evidence"].append(k)
     return col

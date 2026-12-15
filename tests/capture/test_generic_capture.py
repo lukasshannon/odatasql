@@ -192,9 +192,9 @@ def test_full_survey(
     elif listing.endswith("nextLink") or listing == "__next":
         assert summary["service_document_has_continuation"] is True
         assert [resource["name"] for resource in resources] == ["Items"]
-        probes = {probe["name"]: probe for probe in summary["probes"]}
-        assert probes["Items"]["listed_in_service_document"] is True
-        assert "listed_in_service_document" not in probes["Purchases"]
+        probes_by_name = {probe["name"]: probe for probe in summary["probes"]}
+        assert probes_by_name["Items"]["listed_in_service_document"] is True
+        assert "listed_in_service_document" not in probes_by_name["Purchases"]
     elif listing == "atom":
         assert [(r["url"], r["resolved_url"]) for r in resources] == [
             ("Items", "https://example.test/nested/collections/live/Items"),

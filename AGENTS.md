@@ -8,4 +8,6 @@
 6. Check the capture manifest for HTTP status and retry evidence. HTTP 401 calls for a fresh token, and 403 calls for checking read scope. Verify the service URL reaches the appropriate environment. On compile errors, use the named metadata URI, property or relationship to locate the problem. Preserve the source files when diagnosing unsupported declarations.
 7. Keep the database with its mapping and source hashes. In downstream projects, consume columns through the mapped table and property names and use read-only connections when possible.
 
+For a native destination or an enriched SQLite snapshot, follow the [migration guide](docs/migration.md). Confirm the requested destination independently of source detection. Start with offline generation and inspect the mapping. Run probes only when authorized. Load only a trusted recipe in a dedicated destination, using a hidden prompt or secure input stream. Recheck the database with `verify` and report unresolved relationships, verification failures and behavior differences separately. Never publish generated data or credentials.
+
 See [capture](docs/capture.md), [storage](docs/storage.md), [examples](examples/README.md), and [open work](TODO.md).

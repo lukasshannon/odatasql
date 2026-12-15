@@ -8,6 +8,8 @@ from decimal import Decimal
 
 from odatasql import edm
 
+from ..native.values import column as native_column
+
 TYPES = {
     "Edm.Boolean": "bit",
     "Edm.Byte": "tinyint",
@@ -32,34 +34,11 @@ TEMPORAL = {"date", "datetime2", "datetimeoffset", "time"}
 
 def choose(field: dict, *, key: bool) -> dict:
     """Build a column decision from the resolved EDM domain, never from arbitrary SQL text."""
-    primitive = field["storage"]["primitive"]
-    facets = {**field["facets"], **field["storage"].get("effective_facets", {})}
+    column = native_column(field, key, TYPES)
+    primitive = column["primitive"]
+    facets = column["facets"]
     base = TYPES.get(primitive, "nvarchar")
-    column: dict = {
-        "edm": field["type"],
-        "primitive": primitive,
-        "facets": facets,
-        "type": base,
-        "status": "inferred",
-        "alternatives": [],
-        "limitations": [],
-        "evidence": [primitive],
-        "key": key,
-        "identity": False,
-    }
-    observed = [
-        value
-        for name, value in facets.items()
-        if name.rsplit("}", 1)[-1].lower() in ("storetype", "storetypename", "columntype", "dbtype")
-    ]
-    column["source_store"] = (
-        {"status": "observed", "types": observed} if observed else {"status": "unknown"}
-    )
-    if "enumeration" in field:
-        column["enum"] = field["enumeration"]
-    for name in ("MaxLength", "Scale", "Precision", "FixedLength", "Unicode", "ConcurrencyMode"):
-        if name in facets:
-            column["evidence"].append(name)
+    column["type"] = base
     if base in {"nvarchar", "varbinary"}:
         size = facets.get("MaxLength", "")
         maximum = 4000 if base == "nvarchar" else 8000

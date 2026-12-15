@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 import re
 import ssl
 from collections import defaultdict
@@ -17,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 from odatasql import edm
 from odatasql.provenance.behavior import replay
 
-from ..native.artifacts import FILES, digest, write_verification
+from ..native.artifacts import check_files, read_plan, write_verification
 from ..native.comparison import compare
 from .profile import COLLATIONS, MySQLProfile, names, orphan_query, physical
 from .values import offset
@@ -244,11 +243,9 @@ def execute_file(cur: Any, path: Path) -> None:
 
 def database(directory: Path, connection: str, *, load: bool = False) -> dict:
     """Create only an unused database. DDL commits separately from the InnoDB rows."""
-    plan = json.loads((directory / "mapping.json").read_bytes())
+    plan = read_plan(directory)
     profile = MySQLProfile(plan["dialect"], plan["schema"])
-    for file in FILES:
-        if digest(directory / file) != plan["sha256"][file]:
-            raise ValueError(f"{file} differs from the generated recipe.")
+    check_files(directory, plan)
     client = driver()
     config = settings(connection, profile.dialect)
     phase = "connection"

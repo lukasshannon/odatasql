@@ -1,7 +1,6 @@
 """Load and independently compare trusted SAP HANA snapshots."""
 
 import importlib
-import json
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import closing
@@ -11,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from odatasql.provenance.behavior import replay
 
-from ..native.artifacts import FILES, digest, write_verification
+from ..native.artifacts import check_files, read_plan, write_verification
 from ..native.comparison import compare
 from .profile import HanaProfile, quote
 from .values import MASK, canonical
@@ -179,13 +178,11 @@ def verify(cur: Any, profile: HanaProfile, plan: dict, directory: Path) -> dict:
 
 def database(directory: Path, connection: str, *, load: bool = False) -> dict:
     """Create only an absent schema and commit only a verified snapshot."""
-    plan = json.loads((directory / "mapping.json").read_bytes())
+    plan = read_plan(directory)
     profile = HanaProfile(plan["schema"])
     if plan["dialect"] != "hana":
         raise ValueError("Expected a HANA recipe.")
-    for file in FILES:
-        if digest(directory / file) != plan["sha256"][file]:
-            raise ValueError(f"{file} differs from the generated recipe.")
+    check_files(directory, plan)
     config = settings(connection)
     try:
         client = importlib.import_module("hdbcli.dbapi")

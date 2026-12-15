@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 import re
 import time
 from collections import defaultdict
@@ -16,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 from odatasql import edm
 from odatasql.provenance.behavior import replay
 
-from ..native.artifacts import FILES, digest, write_verification
+from ..native.artifacts import check_files, read_plan, write_verification
 from ..native.comparison import compare
 from .profile import OracleProfile, identity_statements, quote
 from .values import TIME_FORMAT
@@ -230,13 +229,11 @@ def execute_file(cur: Any, path: Path, *, blocks: bool = False) -> None:
 
 def database(directory: Path, connection: str, *, load: bool = False) -> dict:
     """Load only into the authenticated empty schema. Verify before committing rows."""
-    plan = json.loads((directory / "mapping.json").read_bytes())
+    plan = read_plan(directory)
     profile = OracleProfile(plan["schema"])
     if plan["dialect"] != "oracle":
         raise ValueError("Expected an Oracle recipe.")
-    for file in FILES:
-        if digest(directory / file) != plan["sha256"][file]:
-            raise ValueError(f"{file} differs from the generated recipe.")
+    check_files(directory, plan)
     config = settings(connection)
     if config["user"].upper() != profile.schema:
         raise ValueError("Connect as the dedicated Oracle schema owner.")

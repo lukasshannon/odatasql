@@ -24,7 +24,6 @@ from odatasql.populate import populate
 from odatasql.population_reporting import PopulationMetrics
 from odatasql.provenance.behavior import Experiment, sqlite_replay
 from odatasql.provenance.detection import detect, markdown
-from odatasql.provenance.evidence import capture_evidence
 from odatasql.sqlite.recipe import compile_recipe, read_model
 
 
@@ -102,6 +101,21 @@ def reconstruct(
             for item in report["source"]["documents"][0]["schemas"]
         )
 
+        def reassess(traffic: set[str], probes: tuple[str, ...] = ()) -> dict:
+            """Keep the original target and distinguish selection from a CLI override."""
+            result = detect(
+                report["source"],
+                capture=signals,
+                population=traffic,
+                probes=probes,
+                engine=engine,
+                dialect=dialect,
+            )
+            result["target_dialect"] = target
+            if dialect is None and result["source_engine"]["name"] != target:
+                result["target_policy"] = "initial-source"
+            return result
+
         def observe(active: Experiment, used: int, traffic: set[str]) -> dict:
             evidence = active.run(
                 metadata,
@@ -113,14 +127,7 @@ def reconstruct(
                 probe_errors,
                 legacy,
             )
-            result = detect(
-                report["source"],
-                capture=signals,
-                population=traffic,
-                probes=evidence["signals"],
-                engine=engine,
-                dialect=target,
-            )
+            result = reassess(traffic, tuple(evidence["signals"]))
             result["behavior"] = evidence
             return result
 
@@ -150,13 +157,7 @@ def reconstruct(
                 behavior = assessment["behavior"]
                 behavior["verification"] = sqlite_replay(behavior)
             elif with_data:
-                assessment = detect(
-                    report["source"],
-                    capture=signals,
-                    population=traffic,
-                    engine=engine,
-                    dialect="sqlite",
-                )
+                assessment = reassess(traffic)
             sqlite_profile.configure(assessment, report)
             enriched = compile_recipe(
                 metadata,
@@ -229,13 +230,7 @@ def reconstruct(
             if experiment:
                 assessment = observe(experiment, report.get("requests_used", 0), metrics.signals)
             elif plan["with_data"]:
-                assessment = detect(
-                    report["source"],
-                    capture=capture_evidence(snapshot.manifest),
-                    population=metrics.signals,
-                    engine=engine,
-                    dialect=target,
-                )
+                assessment = reassess(metrics.signals)
             profile.write(native, db, plan, assessment)
         rename_directory(native, out)
         return plan

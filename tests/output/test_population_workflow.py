@@ -896,7 +896,7 @@ def test_report_timing_separates_pacing_retry_wait_and_response(
     )
     capture = snapshot(tmp_path)
     now = 100.0
-    real_send = requests.Session.send
+    real_send: Callable[..., requests.Response] = requests.Session.send
 
     def advance(amount: float) -> None:
         nonlocal now
@@ -1058,7 +1058,7 @@ def test_population_cli_progress_for_terminal_and_redirected_file(
     )
     capture = snapshot(tmp_path)
     now = 100.0
-    real_send = requests.Session.send
+    real_send: Callable[..., requests.Response] = requests.Session.send
 
     def advance(amount: float) -> None:
         nonlocal now
@@ -1094,6 +1094,7 @@ def test_population_cli_progress_for_terminal_and_redirected_file(
                 ]
             )
         if terminal:
+            assert isinstance(stderr, FakeTerminal)
             output = stderr.getvalue()
     if not terminal:
         output = log_path.read_bytes().decode("utf-8")

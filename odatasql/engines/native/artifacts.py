@@ -25,6 +25,33 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def read_plan(directory: Path) -> dict:
+    """Read a native mapping without echoing malformed input in diagnostics."""
+    try:
+        plan = json.loads((directory / "mapping.json").read_bytes())
+        if (
+            not isinstance(plan, dict)
+            or not isinstance(plan.get("dialect"), str)
+            or not isinstance(plan.get("schema"), str)
+            or not isinstance(plan.get("tables"), dict)
+            or not isinstance(plan.get("sha256"), dict)
+        ):
+            raise ValueError
+        return plan
+    except (OSError, ValueError, RecursionError):
+        raise ValueError("Expected a readable native mapping.json.") from None
+
+
+def check_files(directory: Path, plan: dict) -> None:
+    """Check fixed paths before opening a connection. Older recipes hashed only fragments."""
+    checks = plan["sha256"]
+    files = FILES + ("reconstruct.sql",) if "reconstruct.sql" in checks else FILES
+    for name in files:
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or digest(path) != checks.get(name):
+            raise ValueError(f"{name} differs from the generated recipe.")
+
+
 def publish(
     out: Path,
     plan: dict,
@@ -34,7 +61,7 @@ def publish(
 ) -> None:
     """Publish checksums, source evidence and comparable reports across dialects."""
     tables = plan["tables"]
-    plan["sha256"] = {file: digest(out / file) for file in FILES}
+    plan["sha256"] = {file: digest(out / file) for file in (*FILES, "reconstruct.sql")}
     plan["provenance"] = assessment
     write_json(out / "mapping.json", plan)
     decisions = {
@@ -71,12 +98,20 @@ def publish(
         )
         for key, col in table["columns"].items():
             lines.append(f"    {key} · {col['edm']} → {col['type']} ({col['status']})")
+            lines.append("        Evidence · " + ", ".join(col["evidence"]))
+            source = col["source_store"]
+            if source["status"] != "unknown":
+                lines.append(
+                    f"        Source type ({source['status']}) · " + ", ".join(source["types"])
+                )
             if "offset_column" in col:
                 lines.append(f"        {col['offset_column']} · text · original UTC offset")
             if col["identity"]:
                 lines.append("        IDENTITY · explicit snapshot keys")
             if col["alternatives"]:
                 lines.append("        Alternatives · " + ", ".join(col["alternatives"]))
+            else:
+                lines.append("        No alternative selected for this domain.")
             lines.extend("        " + reason for reason in col["limitations"])
         for link in table["foreign_keys"]:
             lines.append(

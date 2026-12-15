@@ -7,6 +7,8 @@ from contextlib import closing
 
 from odatasql.sqlite.storage.columns import q
 
+from .declarations import Declarations
+
 
 def tables_from_layout(
     db: sqlite3.Connection, report: dict, choose: Callable[..., dict], *, delete_actions: bool
@@ -120,15 +122,24 @@ def native_plan(
             choose,
             delete_actions=dialect in ("postgresql", "mysql", "mariadb", "oracle", "hana"),
         )
+    declarations = Declarations(report["source"])
+    owners = {}
     for entity, spec in report["entities"].items():
         table = tables[spec["table"]]
         table["entity_type"] = entity
         for col in table["columns"].values():
             if col["path"] is not None:
-                path = f"{entity}/{col['path']}"
-                col["declarations"] = report["source"]["targets"].get(path, [])
-                if col["declarations"]:
-                    col["evidence"].append(path)
+                declarations.attach(col, entity, col["path"])
+        owners[spec["table"]] = entity
+    for collection in report["collections"]:
+        if collection["owner_table"] not in owners:
+            continue
+        for col in tables[collection["collection_table"]]["columns"].values():
+            if col["path"]:
+                suffix = col["path"].removeprefix("value")
+                declarations.attach(
+                    col, owners[collection["owner_table"]], collection["property"] + suffix
+                )
     return {
         "dialect": dialect,
         "schema": schema,
