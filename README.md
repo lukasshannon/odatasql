@@ -18,13 +18,13 @@ Known limits include alternate keys across navigations, some complex or recursiv
 
 Use Python 3.12 or later with SQLite 3.38 or later. Check the SQLite version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 
-Install the tested v2.0.0 wheel directly from GitHub without signing in.
+Install the tested v2.0.0 wheel directly from GitHub without signing in. The SHA-256 pin checks the download against the wheel from [CI](https://github.com/lukasshannon/odatasql/actions/runs/49438347953).
 
 ```sh
-python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v2.0.0/odatasql-2.0.0-py3-none-any.whl"
+python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v2.0.0/odatasql-2.0.0-py3-none-any.whl#sha256=acbe17067a6c7077580722f28f213c37a9d25d06b6c38e632a4cac6cde48217d"
 ```
 
-Run `odatasql --help` to check the installation. The wheel includes all offline generators. Live database loading requires the relevant optional driver. For example, install PostgreSQL support with `python -m pip install "odatasql[postgresql] @ https://github.com/lukasshannon/odatasql/releases/download/v2.0.0/odatasql-2.0.0-py3-none-any.whl"`. The examples below use the repository's `examples/` directory and show driver installation from a checkout.
+Run `odatasql --help` to check the installation. The wheel includes all offline generators. Live database loading requires the relevant optional driver. For example, install PostgreSQL support with `python -m pip install "odatasql[postgresql] @ https://github.com/lukasshannon/odatasql/releases/download/v2.0.0/odatasql-2.0.0-py3-none-any.whl#sha256=acbe17067a6c7077580722f28f213c37a9d25d06b6c38e632a4cac6cde48217d"`. The examples below use the repository's `examples/` directory and show driver installation from a checkout.
 
 ### Install from source
 
