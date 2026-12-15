@@ -1,6 +1,6 @@
 # Version history
 
-## Unreleased
+## 2.0.0
 
 Source metadata, storage decisions and engine evidence are available alongside SQLite recipes. The new `detect`, `reconstruct`, `load` and `verify` commands support independent source and target choices, optional behavioral probes and verified snapshots. [Migration and compatibility](migration.md)
 

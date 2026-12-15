@@ -2,7 +2,7 @@
 
 Turn an OData model into typed relational tables, keys and relationships. Generate SQL offline from an EDMX file or capture. With an authorized service, you can also extract records and verify the resulting database.
 
-**Using the published v1.2.1 wheel?** It supports the original SQLite workflow. [Install from source](#install-from-source) for engine detection, provenance, behavioral probes and native reconstruction. See the [migration guide](docs/migration.md) before changing existing pipelines.
+**New in v2.0.0** — Detect the likely source engine, trace column decisions to OData declarations and generate native SQL snapshots. See the [migration guide](docs/migration.md) before changing existing pipelines.
 
 ## Supported scope
 
@@ -18,11 +18,13 @@ Known limits include alternate keys across navigations, some complex or recursiv
 
 Use Python 3.12 or later with SQLite 3.38 or later. Check the SQLite version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 
-Install the tested public v1.2.1 wheel directly from GitHub. The URL pins the wheel's SHA-256 digest.
+Install the tested v2.0.0 wheel directly from GitHub without signing in.
 
 ```sh
-python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v1.2.1/odatasql-1.2.1-py3-none-any.whl#sha256=d9affa46b185fe08730890d02e1053b771577d0268ac4e316c938fdbe4816ff2"
+python -m pip install "https://github.com/lukasshannon/odatasql/releases/download/v2.0.0/odatasql-2.0.0-py3-none-any.whl"
 ```
+
+Run `odatasql --help` to check the installation. The wheel includes all offline generators. Live database loading requires the relevant optional driver. For example, install PostgreSQL support with `python -m pip install "odatasql[postgresql] @ https://github.com/lukasshannon/odatasql/releases/download/v2.0.0/odatasql-2.0.0-py3-none-any.whl"`. The examples below use the repository's `examples/` directory and show driver installation from a checkout.
 
 ### Install from source
 
@@ -56,8 +58,6 @@ Open `build/messages/schema.html`. The native mapping lists each column's propos
 
 ## Identify the source database
 
-Install from source for this feature. The v1.2.1 wheel predates engine detection.
-
 ```sh
 odatasql detect examples/catalog-v4/metadata.edmx
 odatasql detect capture --format json
@@ -81,7 +81,7 @@ Use a new schema name. At the hidden prompt supply a tenant SQL endpoint such as
 
 ## Oracle snapshots
 
-Install from source for Oracle support. Offline generation works without the optional driver.
+Offline generation works without the optional driver.
 
 ```sh
 python -m pip install ".[oracle]"
@@ -94,7 +94,7 @@ Use a dedicated empty Oracle schema owned by MESSAGES. At the hidden prompt, sup
 
 ## MySQL and MariaDB snapshots
 
-Install from source. The base package can generate SQL offline. The optional MySQL driver supports both MySQL 8.4 and MariaDB 11.4.
+The base package can generate SQL offline. The optional MySQL driver supports both MySQL 8.4 and MariaDB 11.4.
 
 ```sh
 python -m pip install ".[mysql]"
@@ -107,7 +107,7 @@ For MariaDB, use `--dialect mariadb` and a new output directory. At the hidden p
 
 ## PostgreSQL snapshots
 
-Install from source for this feature. Generate PostgreSQL scripts offline with the base package. Install the optional driver to load and verify them.
+Generate PostgreSQL scripts offline with the base package. Install the optional driver to load and verify them.
 
 ```sh
 python -m pip install ".[postgresql]"
@@ -120,7 +120,7 @@ Use a PostgreSQL connection string at the hidden prompt. For a disposable local 
 
 ## SQL Server and Azure SQL snapshots
 
-Install from source to generate native T-SQL without a running server. This offline example includes four fictional messages.
+Generate native T-SQL without a running server. This offline example includes four fictional messages.
 
 ```sh
 odatasql reconstruct examples/message-severity/metadata.edmx --reference Severity.xml examples/message-severity/Severity.xml --rows examples/message-severity/rows --dialect sqlserver --out build/native
@@ -191,7 +191,7 @@ sqlite3 build/catalog.db ".read build/catalog/schema.sql" ".read examples/catalo
 
 ## Command line
 
-Run `python -m odatasql` or `python -m odatasql --help` from a source checkout to see the commands. Install with `python -m pip install .` to use the `odatasql` or `odata-sql` command from any directory.
+Run `python -m odatasql` or `python -m odatasql --help` to see the commands. Both `odatasql` and `odata-sql` are available after installation.
 
 ```sh
 odatasql capture --help

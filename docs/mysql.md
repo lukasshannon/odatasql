@@ -22,7 +22,7 @@ Use [behavioral probes](behavior.md) only on authorized services. The existing n
 
 ## Load and verify
 
-Install the same optional driver for both engines. The base package and the published v1.2.1 wheel do not include the driver.
+Install the same optional driver for both engines. The base installation does not include the driver.
 
 ```sh
 python -m pip install ".[mysql]"

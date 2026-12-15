@@ -2,7 +2,7 @@
 
 ## Keep an existing pipeline
 
-Existing SQLite users can keep their commands and databases. The source checkout adds detection and reconstruction. No in-place database upgrade is required. The original `compile` SQL is regression-tested byte for byte on the four bundled models. Existing mapping consumers should ignore unfamiliar fields. Keep using `entities`, `relationships` and `required_pragmas` for legacy SQLite recipes.
+Existing SQLite users can keep their commands and databases. Version 2.0.0 adds detection and reconstruction. No in-place database upgrade is required. The original `compile` SQL is regression-tested byte for byte on the four bundled models. Existing mapping consumers should ignore unfamiliar fields. Keep using `entities`, `relationships` and `required_pragmas` for legacy SQLite recipes.
 
 To evaluate the new workflow, install the checkout in a separate Python 3.12+ environment. Use SQLite 3.38 or newer. Keep the old capture, recipe and database together until the replacement passes your checks. Generate each comparison in a new directory.
 
